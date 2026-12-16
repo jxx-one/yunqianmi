@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN" data-yqm-page="newtab">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>云签密 · 新标签页</title>
+    <link rel="stylesheet" href="styles/theme.css" />
+    <link rel="stylesheet" href="styles/pages.css" />
+    <link rel="stylesheet" href="newtab.css" />
+  </head>
+  <body class="newtab-body">
+    <div class="newtab-shell">
+      <header id="newtab-header" class="newtab-header">
+        <div id="brand" class="brand newtab-brand"></div>
+        <button id="header-options" class="btn btn-ghost btn-sm" type="button" title="打开扩展设置">
+          <span class="header-icon" data-icon="settings" data-icon-size="15" aria-hidden="true"></span>
+          <span>扩展设置</span>
+        </button>
+      </header>
+
+      <main id="main" class="newtab-main" tabindex="-1">
+        <section id="view-loading" class="view" aria-label="正在加载" aria-live="polite">
+          <div class="compact-skeleton" aria-hidden="true">
+            <div class="skeleton compact-skeleton-mark"></div>
+            <div class="skeleton compact-skeleton-line"></div>
+            <div class="skeleton compact-skeleton-line compact-skeleton-line-short"></div>
+          </div>
+        </section>
+
+        <section id="view-login" class="view" hidden>
+          <div class="login-shell">
+            <form id="login-form" class="login-card" novalidate>
+              <div class="login-head">
+                <span id="login-mark" class="login-mark" aria-hidden="true"></span>
+                <div>
+                  <p class="eyebrow">云签密 · 书签页</p>
+                  <h1>连接云签密</h1>
+                </div>
+              </div>
+              <p class="login-lead">
+                填写你的网站地址（API 地址）和客户端密钥即可登录。登录后本页只在页面顶部显示紧凑书签栏，不再铺开整页书签列表；本地书签始终只读。
+              </p>
+
+              <p id="login-notice" class="notice notice-warning" role="status" hidden></p>
+
+              <label class="field" for="login-api-base">
+                <span class="field-label">网站地址（API 地址）</span>
+                <input
+                  id="login-api-base"
+                  class="input"
+                  name="apiBase"
+                  type="url"
+                  inputmode="url"
+                  autocomplete="url"
+                  placeholder="http://127.0.0.1:8787"
+                  spellcheck="false"
+                  aria-describedby="login-api-hint"
+                  required
+                />
+              </label>
+              <p id="login-api-hint" class="field-hint">
+                本地开发默认 <code>http://127.0.0.1:8787</code>；如果 Worker 部署在线上或另一台电脑，请填写你的网站地址（以 <code>http://</code> 或 <code>https://</code> 开头）。
+              </p>
+
+              <label class="field" for="login-client-key">
+                <span class="field-label">客户端密钥</span>
+                <input
+                  id="login-client-key"
+                  class="input"
+                  name="clientKey"
+                  type="password"
+                  autocomplete="off"
+                  maxlength="512"
+                  spellcheck="false"
+                  aria-describedby="login-key-hint"
+                  required
+                />
+              </label>
+              <p id="login-key-hint" class="field-hint">
+                客户端密钥在 Web 控制台「客户端管理」中创建或查看；每个客户端有独立的密钥和显示设置。密钥只用于本次登录，不会保存在扩展里。
+              </p>
+
+              <p id="login-error" class="form-error" role="alert" hidden></p>
+
+              <div class="login-actions">
+                <button id="login-submit" class="btn btn-primary btn-block" type="submit">保存并登录</button>
+                <button id="login-options" class="btn btn-secondary" type="button" title="打开扩展设置">连接设置</button>
+              </div>
+              <p class="login-foot">
+                登录状态仅保存在扩展本地存储中；令牌失效或在「客户端管理」中重置密钥后，需要重新输入客户端密钥。
+              </p>
+            </form>
+
+            <aside class="login-side" aria-label="使用说明">
+              <div class="side-item">
+                <span class="side-icon" data-icon="bookmark" data-icon-size="20" aria-hidden="true"></span>
+                <div>
+                  <strong>本地书签只读</strong>
+                  <p>只展示和搜索这台 Chrome 的书签，不提供任何编辑入口。</p>
+                </div>
+              </div>
+              <div class="side-item">
+                <span class="side-icon" data-icon="settings" data-icon-size="20" aria-hidden="true"></span>
+                <div>
+                  <strong>按客户端独立配置</strong>
+                  <p>显示方式、自动填充、本地书签区与本地书签源在 Web 控制台「客户端管理」中按客户端分别设置。</p>
+                </div>
+              </div>
+              <div class="side-item">
+                <span class="side-icon" data-icon="shield" data-icon-size="20" aria-hidden="true"></span>
+                <div>
+                  <strong>云端单独管理</strong>
+                  <p>云端书签的新建、编辑、排序、导入与密码保存都在 Web 控制台或登录后的页面完成。</p>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <section id="view-error" class="view" hidden aria-live="assertive">
+          <div class="state-card">
+            <span id="error-icon" class="state-icon" data-icon="alert" data-icon-size="24" aria-hidden="true"></span>
+            <p class="eyebrow">加载失败</p>
+            <h1>暂时没能连接云签密</h1>
+            <p id="error-message" class="state-text"></p>
+            <div class="state-actions">
+              <button id="error-retry" class="btn btn-primary" type="button">重试</button>
+              <button id="error-settings" class="btn btn-secondary" type="button">打开扩展设置</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-bar-only" class="view" hidden aria-live="polite">
+          <div class="state-card">
+            <span class="state-icon" data-icon="globe" data-icon-size="24" aria-hidden="true"></span>
+            <p class="eyebrow">显示方式 · 仅页面顶部书签栏</p>
+            <h1>当前显示方式为仅页面顶部书签栏</h1>
+            <p class="state-text">
+              打开任意普通网页，即可在页面顶部使用紧凑书签栏；新标签页不显示书签栏。显示方式由 Web 控制台按客户端保存，可在「客户端管理」中切换。
+            </p>
+            <div class="state-actions">
+              <button id="bar-only-console" class="btn btn-primary" type="button">打开客户端管理</button>
+              <button id="bar-only-settings" class="btn btn-secondary" type="button">打开控制台设置</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-compact" class="view" hidden>
+          <div class="compact-home">
+            <div class="compact-hero">
+              <span id="compact-mark" class="compact-mark" aria-hidden="true"></span>
+              <div class="compact-copy">
+                <p class="eyebrow">云签密 · 新标签页</p>
+                <h1>书签栏就在页面顶部</h1>
+                <p class="compact-lead">
+                  点击顶部栏的文件夹、本地书签或搜索即可访问书签。本页只保留紧凑书签栏，不铺开整页列表；本地书签始终只读。
+                </p>
+              </div>
+            </div>
+            <div class="compact-meta">
+              <p id="compact-client" class="compact-client"></p>
+              <div class="compact-actions">
+                <button id="compact-refresh" class="btn btn-secondary btn-sm" type="button">刷新</button>
+                <button id="compact-console" class="btn btn-secondary btn-sm" type="button">打开控制台</button>
+                <button id="compact-options" class="btn btn-ghost btn-sm" type="button">扩展设置</button>
+                <button id="compact-logout" class="btn btn-ghost btn-sm" type="button">退出登录</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="page-foot">
+        <span>本地书签 · 只读</span>
+        <span>云端编辑与密码保存请前往 Web 控制台</span>
+      </footer>
+    </div>
+
+    <script src="content/bar.js"></script>
+    <script type="module" src="newtab.js"></script>
+  </body>
+</html>

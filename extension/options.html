@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>云签密 · 扩展设置</title>
+    <link rel="stylesheet" href="styles/theme.css" />
+    <link rel="stylesheet" href="styles/pages.css" />
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body class="options-body">
+    <div class="options-page">
+      <header class="options-header">
+        <div id="options-brand" class="brand"></div>
+        <span class="pill pill-primary">Chrome 扩展</span>
+      </header>
+
+      <main class="options-main">
+        <div class="options-intro">
+          <p class="eyebrow">云签密 · 扩展设置</p>
+          <h1 id="options-title">连接你的云签密</h1>
+          <p id="options-lead">
+            填写网站地址和客户端密钥即可登录扩展。「显示方式」「自动填充」「本地书签区」由 Web 控制台按客户端分别设置。
+          </p>
+        </div>
+
+        <div class="options-grid">
+          <section
+            id="setup-card"
+            class="card options-card options-card-wide"
+            aria-labelledby="setup-heading"
+            hidden
+          >
+            <header class="options-card-head">
+              <span class="options-card-icon" data-icon="link" data-icon-size="18" aria-hidden="true"></span>
+              <div>
+                <h2 id="setup-heading">首次配置 · 连接并登录</h2>
+                <p>填写你的云签密网站地址（API 地址）和客户端密钥，保存后立即登录。</p>
+              </div>
+            </header>
+
+            <p id="setup-notice" class="status-line" role="status" aria-live="polite" hidden></p>
+
+            <form id="setup-form" class="options-form options-setup-form" novalidate>
+              <label class="field" for="setup-api-base">
+                <span class="field-label">网站地址（API 地址）</span>
+                <input
+                  id="setup-api-base"
+                  class="input"
+                  name="apiBase"
+                  type="url"
+                  inputmode="url"
+                  autocomplete="url"
+                  placeholder="http://127.0.0.1:8787"
+                  spellcheck="false"
+                  aria-describedby="setup-api-hint"
+                  required
+                />
+              </label>
+              <p id="setup-api-hint" class="field-hint">
+                本地开发默认 <code>http://127.0.0.1:8787</code>；如果 Worker 部署在线上或另一台电脑，请填写你的网站地址（以 <code>http://</code> 或 <code>https://</code> 开头，末尾斜杠会自动去掉）。
+              </p>
+
+              <label class="field" for="setup-client-key">
+                <span class="field-label">客户端密钥</span>
+                <input
+                  id="setup-client-key"
+                  class="input"
+                  name="clientKey"
+                  type="password"
+                  autocomplete="off"
+                  maxlength="512"
+                  spellcheck="false"
+                  aria-describedby="setup-key-hint"
+                  required
+                />
+              </label>
+              <p id="setup-key-hint" class="field-hint">
+                在 Web 控制台「客户端管理」中创建客户端并查看密钥；每个客户端有独立的密钥和扩展设置。客户端密钥只用于本次登录，不会保存在扩展里。
+              </p>
+
+              <p id="setup-error" class="form-error" role="alert" hidden></p>
+
+              <div class="options-actions">
+                <button id="setup-submit" class="btn btn-primary" type="submit">保存并登录</button>
+                <button id="setup-test" class="btn btn-secondary" type="button">测试连接</button>
+              </div>
+              <p class="field-hint">
+                保存后会记住网站地址并登录；改变网站地址会清除旧的登录令牌，需要重新输入客户端密钥。
+              </p>
+            </form>
+          </section>
+
+          <section id="connection-card" class="card options-card" aria-labelledby="conn-heading" hidden>
+            <header class="options-card-head">
+              <span class="options-card-icon" data-icon="globe" data-icon-size="18" aria-hidden="true"></span>
+              <div>
+                <h2 id="conn-heading">连接设置</h2>
+                <p>扩展通过这个地址访问 Worker API。</p>
+              </div>
+            </header>
+            <form id="base-form" class="options-form" novalidate>
+              <label class="field" for="api-base">
+                <span class="field-label">网站地址（API 地址）</span>
+                <input
+                  id="api-base"
+                  class="input"
+                  name="apiBase"
+                  type="url"
+                  inputmode="url"
+                  autocomplete="url"
+                  placeholder="http://127.0.0.1:8787"
+                  spellcheck="false"
+                  aria-describedby="base-hint"
+                />
+              </label>
+              <p id="base-hint" class="field-hint">
+                本地开发默认使用 <code>http://127.0.0.1:8787</code>。末尾斜杠会自动去掉；修改地址会清除当前登录，避免把令牌发送给其他服务。
+              </p>
+              <div class="options-actions">
+                <button id="base-save" class="btn btn-primary" type="submit">保存地址</button>
+                <button id="base-test" class="btn btn-secondary" type="button">测试连接</button>
+              </div>
+              <p id="base-status" class="status-line" role="status" aria-live="polite" hidden></p>
+            </form>
+          </section>
+
+          <section
+            id="account-card"
+            class="card options-card"
+            aria-labelledby="auth-heading"
+            tabindex="-1"
+            hidden
+          >
+            <header class="options-card-head">
+              <span class="options-card-icon" data-icon="user" data-icon-size="18" aria-hidden="true"></span>
+              <div>
+                <h2 id="auth-heading">当前客户端</h2>
+                <p>扩展已使用客户端密钥登录；显示方式、自动填充与本地书签区由此客户端的设置决定。</p>
+              </div>
+            </header>
+            <div class="account-card">
+              <span id="user-avatar" class="avatar account-avatar" aria-hidden="true"></span>
+              <div class="account-info">
+                <strong id="user-display"></strong>
+                <span id="user-username"></span>
+                <div class="account-tags">
+                  <span id="user-role" class="pill pill-primary"></span>
+                  <span id="user-login" class="account-login"></span>
+                </div>
+              </div>
+            </div>
+            <div class="options-actions options-actions-top">
+              <button id="logout-button" class="btn btn-secondary" type="button">退出登录</button>
+            </div>
+            <p class="field-hint">
+              退出只会删除扩展本地的登录令牌，不影响 Web 控制台；令牌失效或在「客户端管理」中重置密钥后，需要重新输入客户端密钥。
+            </p>
+            <p id="auth-status" class="status-line" role="status" aria-live="polite" hidden></p>
+          </section>
+
+          <section class="card options-card options-card-wide" aria-labelledby="readonly-heading">
+            <header class="options-card-head">
+              <span class="options-card-icon" data-icon="shield" data-icon-size="18" aria-hidden="true"></span>
+              <div>
+                <h2 id="readonly-heading">本地书签 · 只读保护</h2>
+                <p>展示与搜索本机书签，但绝不修改它们；云端书签的编辑只在 Web 控制台进行。</p>
+              </div>
+            </header>
+            <div class="readonly-grid">
+              <div class="readonly-item">
+                <strong>只调用读取接口</strong>
+                <p>本机书签只通过 getTree / get / getChildren / getSubTree / search 读取。</p>
+              </div>
+              <div class="readonly-item">
+                <strong>没有任何编辑入口</strong>
+                <p>扩展界面不提供新建、修改、移动、删除或导入本地书签的按钮和代码。</p>
+              </div>
+              <div class="readonly-item">
+                <strong>云端与本地分开</strong>
+                <p>云端书签的新建、编辑、排序、删除与导入都只操作云端 API 和数据库。</p>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <footer class="options-footer">
+          <span>令牌与连接设置仅保存在 Chrome 扩展本地存储中，不保存客户端密钥。</span>
+          <div class="options-footer-links">
+            <button id="open-console" class="link-btn" type="button">打开 Web 控制台</button>
+            <button id="open-console-settings" class="link-btn" type="button">打开控制台设置</button>
+          </div>
+        </footer>
+      </main>
+    </div>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

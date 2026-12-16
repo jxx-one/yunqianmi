@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>云签密</title>
+    <link rel="stylesheet" href="styles/theme.css" />
+    <link rel="stylesheet" href="styles/pages.css" />
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body class="popup-body">
+    <div class="popup-shell">
+      <header class="popup-header">
+        <div id="popup-brand" class="popup-brand"></div>
+        <span id="popup-user" class="popup-user" hidden></span>
+      </header>
+
+      <main id="popup-main" class="popup-main">
+        <section id="popup-loading" class="popup-view" aria-live="polite" aria-label="正在加载">
+          <div class="skeleton popup-skeleton-line"></div>
+          <div class="skeleton popup-skeleton-card"></div>
+          <div class="skeleton popup-skeleton-card"></div>
+          <div class="skeleton popup-skeleton-line popup-skeleton-line-short"></div>
+        </section>
+
+        <section id="popup-login" class="popup-view" hidden>
+          <form id="popup-login-form" class="popup-login" novalidate>
+            <div class="popup-login-head">
+              <span class="popup-login-icon" data-icon="lock" data-icon-size="20" aria-hidden="true"></span>
+              <div>
+                <h1>连接云签密</h1>
+                <p>填写网站地址和客户端密钥即可登录，首次使用会先保存网站地址。</p>
+              </div>
+            </div>
+            <p id="popup-login-notice" class="notice notice-warning" role="status" hidden></p>
+            <label class="field" for="popup-api-base">
+              <span class="field-label">网站地址（API 地址）</span>
+              <input
+                id="popup-api-base"
+                class="input"
+                name="apiBase"
+                type="url"
+                inputmode="url"
+                autocomplete="url"
+                placeholder="http://127.0.0.1:8787"
+                spellcheck="false"
+                aria-describedby="popup-api-base-hint"
+                required
+              />
+            </label>
+            <p id="popup-api-base-hint" class="field-hint popup-login-hint">
+              默认 <code>http://127.0.0.1:8787</code>；线上或另一台电脑请填写你的网站地址。
+            </p>
+            <label class="field" for="popup-client-key">
+              <span class="field-label">客户端密钥</span>
+              <input
+                id="popup-client-key"
+                class="input"
+                name="clientKey"
+                type="password"
+                autocomplete="off"
+                maxlength="512"
+                spellcheck="false"
+                aria-describedby="popup-key-hint"
+                required
+              />
+            </label>
+            <p id="popup-key-hint" class="field-hint popup-login-hint">
+              密钥在 Web 控制台「客户端管理」中创建或查看；每个客户端有独立的扩展设置。
+            </p>
+            <p id="popup-login-error" class="form-error" role="alert" hidden></p>
+            <div class="popup-login-actions">
+              <button id="popup-login-submit" class="btn btn-primary btn-block" type="submit">连接并登录</button>
+              <button id="popup-login-options" class="btn btn-secondary btn-block" type="button" title="打开扩展设置，配置网站地址和连接">
+                <span class="popup-login-options-icon" data-icon="settings" data-icon-size="14" aria-hidden="true"></span>
+                <span>连接设置</span>
+              </button>
+            </div>
+            <p class="popup-login-foot">扩展只读取本机书签用于展示，不会修改它们。</p>
+          </form>
+        </section>
+
+        <section id="popup-error" class="popup-view" hidden aria-live="assertive">
+          <div class="popup-error-card">
+            <span class="popup-error-icon" data-icon="alert" data-icon-size="22" aria-hidden="true"></span>
+            <h2>加载失败</h2>
+            <p id="popup-error-message"></p>
+            <div class="popup-error-actions">
+              <button id="popup-error-retry" class="btn btn-primary" type="button">重试</button>
+              <button id="popup-error-settings" class="btn btn-secondary" type="button">打开设置</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="popup-content" class="popup-view" hidden>
+          <div class="site-bar">
+            <span id="site-icon" class="site-icon" data-icon="globe" data-icon-size="17" aria-hidden="true"></span>
+            <div class="site-text">
+              <span class="site-label">当前站点</span>
+              <strong id="site-domain" class="site-domain"></strong>
+            </div>
+            <span id="site-state" class="pill site-state"></span>
+          </div>
+          <p id="site-unsupported" class="notice notice-warning" hidden>
+            仅普通 http/https 网页支持自动填充与凭据匹配；2FA 验证码仍可复制。
+          </p>
+          <p id="popup-status" class="inline-status" role="status" aria-live="polite" hidden></p>
+
+          <section id="cred-section" class="popup-section" aria-labelledby="cred-heading">
+            <header class="section-head-pop">
+              <h2 id="cred-heading">当前站点账号</h2>
+              <span id="cred-count" class="section-count-pop"></span>
+            </header>
+            <div id="cred-list" class="cred-list"></div>
+            <div id="cred-empty" class="popup-empty" hidden></div>
+          </section>
+
+          <section id="totp-section" class="popup-section" aria-labelledby="totp-heading">
+            <header class="section-head-pop">
+              <h2 id="totp-heading">2FA 验证码</h2>
+              <span id="totp-count" class="section-count-pop"></span>
+            </header>
+            <div id="totp-list" class="totp-list"></div>
+            <div id="totp-empty" class="popup-empty" hidden></div>
+          </section>
+        </section>
+      </main>
+
+      <footer id="popup-footer" class="popup-footer" hidden>
+        <button id="footer-bookmarks" class="footer-btn" type="button" aria-label="打开书签页">
+          <span class="footer-icon" data-icon="bookmark" data-icon-size="17" aria-hidden="true"></span>
+          <span>书签页</span>
+        </button>
+        <button id="footer-console" class="footer-btn" type="button" aria-label="打开 Web 控制台">
+          <span class="footer-icon" data-icon="external" data-icon-size="17" aria-hidden="true"></span>
+          <span>控制台</span>
+        </button>
+        <button id="footer-options" class="footer-btn" type="button" aria-label="打开扩展设置">
+          <span class="footer-icon" data-icon="settings" data-icon-size="17" aria-hidden="true"></span>
+          <span>设置</span>
+        </button>
+        <button id="footer-logout" class="footer-btn footer-logout" type="button" aria-label="退出登录">
+          <span class="footer-icon" data-icon="logout" data-icon-size="17" aria-hidden="true"></span>
+          <span>退出登录</span>
+        </button>
+      </footer>
+
+      <div id="popup-toast" class="popup-toast" role="status" aria-live="polite" hidden></div>
+    </div>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

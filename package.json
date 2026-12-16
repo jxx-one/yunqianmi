@@ -1,0 +1,36 @@
+{
+  "name": "yunqianmi",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "云签密 v2：跨设备书签 / 密码 / 2FA 的 Cloudflare Worker + Web 控制台与 Chrome 扩展。",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "start:local": "wrangler dev --ip 127.0.0.1 --port 8787",
+    "check": "node scripts/local-check.mjs",
+    "check:extension": "node extension/scripts/check-extension.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
+    "@vueuse/core": "^15.0.0",
+    "dayjs": "^1.11.23",
+    "echarts": "^5.6.0",
+    "element-plus": "^2.14.9",
+    "jsqr": "^1.4.0",
+    "vue": "^3.5.47",
+    "vue-router": "^4.6.5"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261208.1",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "vite": "^7.3.8",
+    "wrangler": "^4.173.1"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261208.1": true
+  }
+}

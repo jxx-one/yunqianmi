@@ -1,0 +1,212 @@
+/* 设计 token：与 Web 控制台保持一致；组件样式只引用变量。 */
+:root {
+  color-scheme: light;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+
+  --bg-page: #f4f6f9;
+  --bg-card: #ffffff;
+  --bg-subtle: #fafbfc;
+  --bg-hover: #f7f9fc;
+  --border: #eef0f3;
+  --border-strong: #e3e7ec;
+  --text-1: #1f2329;
+  --text-2: #5c6670;
+  --text-3: #8a94a1;
+
+  --primary: #3b6ef6;
+  --primary-strong: #2f5ad1;
+  --primary-weak: #eaf0ff;
+  --grad: linear-gradient(135deg, #4f7cff, #7a5cff);
+  --on-primary: #ffffff;
+  --focus-ring: 0 0 0 3px rgba(59, 110, 246, 0.2);
+
+  --success: #16b364;
+  --success-weak: #e7f8f0;
+  --success-text: #0b7a44;
+  --warning: #f79009;
+  --warning-weak: #fff4e5;
+  --warning-text: #a15c07;
+  --danger: #f04438;
+  --danger-weak: #feecea;
+  --danger-text: #b42318;
+  --info: #2e90fa;
+  --info-weak: #e8f3ff;
+  --info-text: #175cd3;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  --shadow-1: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-2: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px rgba(16, 24, 40, 0.06);
+  --shadow-3: 0 12px 32px rgba(16, 24, 40, 0.12);
+
+  --skeleton-base: #e9edf2;
+  --skeleton-highlight: #f6f8fb;
+  --overlay: rgba(16, 24, 40, 0.45);
+  --page-glow-1: rgba(79, 124, 255, 0.1);
+  --page-glow-2: rgba(122, 92, 255, 0.06);
+  --page-glow-fade: rgba(79, 124, 255, 0);
+  --bar-shadow: 0 2px 10px rgba(16, 24, 40, 0.08);
+  --panel-shadow: 0 16px 40px rgba(16, 24, 40, 0.16);
+  --backdrop: rgba(31, 35, 41, 0.03);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+
+    --bg-page: #141821;
+    --bg-card: #1b202b;
+    --bg-subtle: #20262f;
+    --bg-hover: #232a35;
+    --border: #262d3a;
+    --border-strong: #303846;
+    --text-1: #e6e9ef;
+    --text-2: #9aa4b2;
+    --text-3: #6f7a89;
+
+    --primary: #6b8dff;
+    --primary-strong: #85a2ff;
+    --primary-weak: #1f2a44;
+    --grad: linear-gradient(135deg, #5b86ff, #8b6bff);
+    --on-primary: #f8faff;
+    --focus-ring: 0 0 0 3px rgba(107, 141, 255, 0.26);
+
+    --success: #3ddc97;
+    --success-weak: #12261d;
+    --success-text: #5ee6aa;
+    --warning: #f5a623;
+    --warning-weak: #2a2113;
+    --warning-text: #fbbf4a;
+    --danger: #ff6b5e;
+    --danger-weak: #2a1715;
+    --danger-text: #ff8a80;
+    --info: #5aa7ff;
+    --info-weak: #162438;
+    --info-text: #7db8ff;
+
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-2: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45);
+    --shadow-3: 0 12px 32px rgba(0, 0, 0, 0.55);
+
+    --skeleton-base: #232a35;
+    --skeleton-highlight: #2c3442;
+    --overlay: rgba(0, 0, 0, 0.58);
+    --page-glow-1: rgba(91, 134, 255, 0.12);
+    --page-glow-2: rgba(139, 107, 255, 0.08);
+    --page-glow-fade: rgba(91, 134, 255, 0);
+    --bar-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+    --panel-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+    --backdrop: rgba(255, 255, 255, 0.03);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg-page);
+  color: var(--text-1);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+button {
+  color: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+svg {
+  display: block;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--primary-weak);
+  color: var(--primary);
+}
+
+.icon {
+  flex: 0 0 auto;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

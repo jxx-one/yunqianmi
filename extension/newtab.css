@@ -1,0 +1,429 @@
+/* 新标签页：加载/登录/错误/仅书签栏提示 + 登录后的极简页。
+   登录后的紧凑书签栏由 content/bar.js 挂载在页面顶部（Shadow DOM），本文件不渲染整页书签列表。 */
+
+.newtab-body {
+  background: var(--bg-page);
+}
+
+.newtab-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  padding: 0 24px 24px;
+}
+
+.newtab-shell::before {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(640px circle at 8% -8%, var(--page-glow-1), var(--page-glow-fade) 64%),
+    radial-gradient(720px circle at 96% 0%, var(--page-glow-2), var(--page-glow-fade) 60%);
+  content: '';
+  pointer-events: none;
+}
+
+/* bar.js 挂载书签栏时会给 html 增加 34px 的 padding-top；极简页按剩余高度计算，避免出现滚动条。 */
+.newtab-body.is-compact .newtab-shell {
+  min-height: calc(100vh - 34px);
+}
+
+/* 页头（登录/错误/提示视图；紧凑书签栏显示时隐藏，避免出现两条品牌栏） */
+.newtab-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: 22px 0 18px;
+}
+
+.newtab-brand {
+  flex: 0 0 auto;
+}
+
+.brand-text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.header-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.newtab-header .btn {
+  color: var(--text-2);
+}
+
+/* 主区域与视图 */
+.newtab-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: 6px 0 22px;
+  outline: none;
+}
+
+.view {
+  width: 100%;
+  animation: yqm-view-in 0.22s ease both;
+}
+
+@keyframes yqm-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 加载骨架（极简页） */
+.compact-skeleton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 420px);
+  margin: 12vh auto 0;
+}
+
+.compact-skeleton-mark {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+}
+
+.compact-skeleton-line {
+  width: 72%;
+  height: 13px;
+}
+
+.compact-skeleton-line-short {
+  width: 46%;
+}
+
+/* 登录 / 首次配置 */
+.login-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 480px) minmax(0, 320px);
+  justify-content: center;
+  align-items: start;
+  gap: 28px;
+  padding: 16px 0 34px;
+}
+
+.login-card {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 26px 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-2);
+}
+
+.login-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.login-mark {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.login-card h1 {
+  margin-top: 4px;
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.login-lead {
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.login-card .field {
+  margin-top: 2px;
+  gap: 4px;
+}
+
+.login-card .field-hint {
+  margin-top: -6px;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.login-card .field-hint code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.login-card .notice {
+  font-size: 12px;
+}
+
+.login-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.login-actions .btn {
+  min-height: 40px;
+}
+
+.login-foot {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.login-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+}
+
+.side-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-1);
+}
+
+.side-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--primary-weak);
+  color: var(--primary);
+}
+
+.side-item strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.side-item p {
+  margin-top: 2px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+/* 错误 / 仅页面顶部书签栏提示 */
+#view-error,
+#view-bar-only {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  padding: 24px 0;
+}
+
+#view-error .state-card h1,
+#view-bar-only .state-card h1 {
+  font-size: 20px;
+}
+
+#view-error .state-card,
+#view-bar-only .state-card {
+  width: 100%;
+}
+
+/* 登录后的极简页：只说明紧凑书签栏在顶部，不铺开任何书签列表 */
+#view-compact {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.compact-home {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  max-width: 660px;
+  margin: 0 auto;
+  padding: 28px 0 38px;
+}
+
+.compact-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  text-align: left;
+}
+
+.compact-mark {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.compact-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.compact-copy h1 {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.compact-lead {
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.compact-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.compact-client {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.compact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* 页脚 */
+.page-foot {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+@media (max-width: 900px) {
+  .login-shell {
+    grid-template-columns: minmax(0, 560px);
+    padding-top: 8px;
+  }
+
+  .login-side {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-top: 0;
+  }
+
+  .side-item {
+    flex-direction: column;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 640px) {
+  .newtab-shell {
+    padding: 0 14px 22px;
+  }
+
+  .newtab-header {
+    padding: 16px 0 12px;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .brand-name {
+    font-size: 16px;
+  }
+
+  .login-card {
+    padding: 22px 18px;
+  }
+
+  .login-head {
+    align-items: flex-start;
+  }
+
+  .login-card h1 {
+    font-size: 19px;
+  }
+
+  .login-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .login-side {
+    grid-template-columns: 1fr;
+  }
+
+  .side-item {
+    flex-direction: row;
+    gap: 10px;
+  }
+
+  .compact-hero {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+
+  .compact-copy {
+    align-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view {
+    animation: none;
+  }
+}

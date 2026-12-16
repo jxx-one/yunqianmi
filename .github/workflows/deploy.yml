@@ -1,0 +1,83 @@
+name: Deploy to Cloudflare Workers
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Configure D1 database id
+        shell: bash
+        env:
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${D1_DATABASE_ID}" ]; then
+            echo "::error::缺少 GitHub Secret：D1_DATABASE_ID。请先在 Cloudflare 创建 D1 数据库，并把 Database ID 添加到仓库 Secrets。"
+            exit 1
+          fi
+          if ! grep -q '"database_id": "local-dev-placeholder"' wrangler.jsonc; then
+            echo "::error::wrangler.jsonc 中未找到 database_id 占位值（local-dev-placeholder），请检查配置模板。"
+            exit 1
+          fi
+          D1_DATABASE_ID="${D1_DATABASE_ID}" node -e '
+            const fs = require("fs");
+            const path = "wrangler.jsonc";
+            const config = JSON.parse(fs.readFileSync(path, "utf8"));
+            if (!Array.isArray(config.d1_databases) || config.d1_databases.length === 0) {
+              throw new Error("wrangler.jsonc 缺少 d1_databases 配置");
+            }
+            config.d1_databases[0].database_id = process.env.D1_DATABASE_ID;
+            fs.writeFileSync(path, JSON.stringify(config, null, 2) + "\n");
+          '
+          echo "已把 D1_DATABASE_ID 注入 wrangler.jsonc（不提交到仓库）。"
+
+      - name: Apply D1 migrations (remote)
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: d1 migrations apply yunqianmi --remote
+
+      - name: Deploy Worker and sync secrets
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
+          secrets: |
+            APP_USERNAME
+            APP_PASSWORD
+            SESSION_SECRET
+            VAULT_KEY
+        env:
+          APP_USERNAME: ${{ secrets.APP_USERNAME }}
+          APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          VAULT_KEY: ${{ secrets.VAULT_KEY }}

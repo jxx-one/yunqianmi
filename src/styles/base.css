@@ -1,0 +1,336 @@
+*,
+*:before,
+*:after {
+  box-sizing: border-box;
+}
+html,
+body,
+#app {
+  min-height: 100%;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  background: var(--bg-page);
+  color: var(--text-1);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+html.no-transition,
+html.no-transition *,
+html.no-transition *:before,
+html.no-transition *:after {
+  transition: none !important;
+}
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+}
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+button {
+  color: inherit;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+img,
+svg {
+  display: block;
+}
+::selection {
+  background: var(--primary-weak);
+  color: var(--primary);
+}
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+.icon-button:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+.icon-button:active {
+  background: var(--bg-subtle);
+}
+.icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.icon-button .el-icon {
+  font-size: 18px;
+}
+.stagger-in {
+  animation: rise-in 0.35s ease both;
+}
+@keyframes rise-in {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *:before,
+  *:after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+.el-button {
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+}
+.el-button--primary {
+  background: var(--grad);
+  border-color: transparent;
+  color: var(--on-primary);
+}
+.el-button--primary:hover,
+.el-button--primary:focus {
+  background: var(--grad);
+  border-color: transparent;
+  color: var(--on-primary);
+  opacity: 0.92;
+}
+.el-button--primary:active {
+  opacity: 0.86;
+}
+.el-button--primary.is-disabled,
+.el-button--primary.is-disabled:hover,
+.el-button--primary.is-loading {
+  background: var(--grad);
+  border-color: transparent;
+  color: var(--on-primary);
+  opacity: 0.62;
+}
+.el-input__wrapper {
+  background-color: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--border-strong) inset;
+  transition:
+    box-shadow 0.15s ease,
+    background-color 0.15s ease;
+}
+.el-input__wrapper:hover {
+  box-shadow: 0 0 0 1px var(--text-3) inset;
+}
+.el-input__wrapper.is-focus {
+  background-color: var(--bg-card);
+  box-shadow:
+    0 0 0 1px var(--primary) inset,
+    var(--focus-ring);
+}
+.el-input__inner {
+  color: var(--text-1);
+}
+.el-input__inner::placeholder {
+  color: var(--text-3);
+}
+.el-input__prefix-inner .el-icon {
+  color: var(--text-3);
+}
+.el-input.is-disabled .el-input__wrapper {
+  background-color: var(--bg-subtle);
+  opacity: 0.7;
+}
+.el-input__inner:-webkit-autofill,
+.el-input__inner:-webkit-autofill:hover,
+.el-input__inner:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text-1);
+  caret-color: var(--text-1);
+  box-shadow: 0 0 0 1000px var(--bg-subtle) inset;
+  transition: background-color 9999s ease-out 0s;
+}
+.el-form-item__label {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  padding-bottom: 8px;
+}
+.el-form-item__error {
+  color: var(--danger-text);
+  font-size: 12px;
+  line-height: 1.4;
+  padding-top: 4px;
+}
+.el-form-item.is-error .el-input__wrapper {
+  box-shadow: 0 0 0 1px var(--danger) inset;
+}
+.el-form-item.is-error .el-input__wrapper.is-focus {
+  box-shadow:
+    0 0 0 1px var(--danger) inset,
+    var(--focus-ring);
+}
+.el-checkbox__label {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.el-checkbox__inner {
+  background-color: var(--bg-card);
+  border-color: var(--border-strong);
+}
+.el-checkbox__input.is-checked .el-checkbox__inner {
+  background-color: var(--primary);
+  border-color: var(--primary);
+}
+.el-checkbox__input.is-checked + .el-checkbox__label {
+  color: var(--text-1);
+}
+.el-dropdown-menu {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-2);
+}
+.el-dropdown-menu__item {
+  color: var(--text-2);
+  font-size: 13px;
+  padding: 8px 14px;
+}
+.el-dropdown-menu__item:not(.is-disabled):hover,
+.el-dropdown-menu__item:not(.is-disabled):focus {
+  background-color: var(--bg-hover);
+  color: var(--text-1);
+}
+.el-dropdown-menu__item--divided {
+  border-top-color: var(--border);
+  margin: 6px 0;
+}
+.el-dropdown-menu__item.is-disabled {
+  color: var(--text-3);
+}
+.el-popper.is-dark {
+  background: var(--tooltip-bg);
+  border-color: var(--tooltip-bg);
+  color: var(--tooltip-text);
+  font-size: 12px;
+}
+.el-popper.is-dark .el-popper__arrow:before {
+  background: var(--tooltip-bg);
+  border-color: var(--tooltip-bg);
+}
+.el-popper.is-light {
+  background: var(--bg-card);
+  border-color: var(--border);
+  color: var(--text-1);
+}
+.el-popper.is-light .el-popper__arrow:before {
+  background: var(--bg-card);
+  border-color: var(--border);
+}
+.el-message {
+  border-radius: var(--radius-md);
+  border-color: var(--border);
+  background-color: var(--bg-card);
+}
+
+/*
+ * 浏览器扩展的顶部书签栏注入普通网页时，会设置 html.yqm-bar-offset 与 --yqm-bar-height；
+ * html padding-top 只能推动普通流内容，固定/吸顶的侧栏、顶栏、页签和吸附面板需要单独下移，
+ * 否则会被书签栏压住（尤其是控制台顶部）。
+ */
+html.yqm-bar-offset .app-shell {
+  min-height: calc(100vh - var(--yqm-bar-height, 34px));
+}
+html.yqm-bar-offset .main {
+  min-height: calc(100vh - var(--yqm-bar-height, 34px));
+}
+html.yqm-bar-offset .sidebar {
+  top: var(--yqm-bar-height, 34px);
+}
+html.yqm-bar-offset .topbar {
+  top: var(--yqm-bar-height, 34px);
+}
+html.yqm-bar-offset .tabbar {
+  top: calc(var(--yqm-bar-height, 34px) + var(--topbar-height));
+}
+html.yqm-bar-offset .side-panel {
+  top: calc(
+    var(--yqm-bar-height, 34px) + var(--topbar-height) + var(--tabbar-height) +
+      var(--content-pad)
+  );
+  max-height: calc(
+    100vh - var(--yqm-bar-height, 34px) - var(--topbar-height) - var(--tabbar-height) -
+      var(--content-pad) * 2
+  );
+}
+html.yqm-bar-offset .login-page {
+  min-height: calc(100vh - var(--yqm-bar-height, 34px));
+}
+@media (max-width: 767px) {
+  html.yqm-bar-offset .app-shell {
+    --sidebar-width: 240px;
+  }
+  html.yqm-bar-offset .side-panel {
+    max-height: 320px;
+  }
+}
