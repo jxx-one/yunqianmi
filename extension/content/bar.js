@@ -267,6 +267,9 @@
     offsetApplied: false,
     originalPaddingTop: '',
     originalPaddingPriority: '',
+    shiftedTop: new Map(),
+    topShiftTimer: null,
+    topShiftObserver: null,
     uid: 0,
   }
 
@@ -358,10 +361,14 @@
     root.classList.add('yqm-bar-offset')
     root.style.setProperty('--yqm-bar-height', `${BAR_HEIGHT}px`)
     state.offsetApplied = true
+    scheduleTopShifts(0)
+    startTopShiftWatcher()
   }
 
   function removePageOffset() {
     if (!state.offsetApplied) return
+    stopTopShiftWatcher()
+    restoreTopShifts()
     const root = document.documentElement
     if (root) {
       if (state.originalPaddingTop === '') root.style.removeProperty('padding-top')
@@ -378,6 +385,149 @@
     state.offsetApplied = false
     state.originalPaddingTop = ''
     state.originalPaddingPriority = ''
+  }
+
+  /*
+   * 通用让位：网页自己的 position: fixed / sticky 顶栏不会受 html padding-top 影响，
+   * 仍会被书签栏盖住。这里检测会与书签栏重叠的固定/吸顶顶部元素，把它们临时下移 BAR_HEIGHT。
+   * 云签密控制台自己有 yqm-bar-offset 样式（已下移，不会命中），第三方站点由这里兜底。
+   */
+  function hasTopShiftCandidateAncestor(el, all) {
+    let parent = el.parentElement
+    while (parent && parent !== document.body) {
+      if (all.has(parent)) return true
+      parent = parent.parentElement
+    }
+    return false
+  }
+
+  function insideScrollableAncestor(el) {
+    let parent = el.parentElement
+    while (parent && parent !== document.body && parent !== document.documentElement) {
+      let style
+      try {
+        style = window.getComputedStyle(parent)
+      } catch {
+        style = null
+      }
+      if (style) {
+        const overflowY = style.overflowY
+        if (
+          (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
+          parent.scrollHeight > parent.clientHeight + 1
+        ) {
+          return true
+        }
+      }
+      parent = parent.parentElement
+    }
+    return false
+  }
+
+  function restoreTopShifts() {
+    if (state.topShiftTimer !== null) {
+      window.clearTimeout(state.topShiftTimer)
+      state.topShiftTimer = null
+    }
+    for (const record of state.shiftedTop.values()) {
+      const el = record.el
+      if (!el || !el.isConnected) continue
+      try {
+        if (el.style.getPropertyValue('top') !== record.applied) continue
+        if (record.original === '') el.style.removeProperty('top')
+        else el.style.setProperty('top', record.original, record.priority)
+      } catch {
+        // 页面移除节点/样式时忽略
+      }
+    }
+    state.shiftedTop.clear()
+  }
+
+  function applyTopShifts() {
+    if (!state.offsetApplied || IS_EXTENSION_PAGE || !document.body) return
+    const barBottom = BAR_HEIGHT
+    const viewportWidth = window.innerWidth || 1024
+    const minWidth = Math.min(240, Math.max(80, viewportWidth * 0.15))
+    const nodes = document.body.querySelectorAll('*')
+    const candidates = []
+    for (const el of nodes) {
+      if (state.host && (el === state.host || state.host.contains(el))) continue
+      if (state.shiftedTop.has(el)) continue
+      const rect = el.getBoundingClientRect()
+      if (rect.width < minWidth || rect.height < 20) continue
+      let style
+      try {
+        style = window.getComputedStyle(el)
+      } catch {
+        continue
+      }
+      if (style.position !== 'fixed' && style.position !== 'sticky') continue
+      if (!style.top || style.top === 'auto') continue
+      const topValue = Number.parseFloat(style.top)
+      if (!Number.isFinite(topValue)) continue
+      if (style.position === 'fixed') {
+        // 只有当前确实压在书签栏区域的固定元素才需要整体下移
+        if (rect.bottom <= 0 || rect.top >= barBottom) continue
+      } else {
+        // sticky 元素按 sticky top 偏移；已经处于书签栏下方的（含站点自己处理的）不重复移动
+        if (topValue < 0 || topValue >= barBottom) continue
+        if (insideScrollableAncestor(el)) continue
+      }
+      candidates.push({ el, topValue })
+    }
+    const all = new Set(candidates.map((item) => item.el))
+    for (const { el, topValue } of candidates) {
+      if (state.shiftedTop.has(el)) continue
+      if (hasTopShiftCandidateAncestor(el, all)) continue
+      const original = el.style.getPropertyValue('top')
+      const priority = el.style.getPropertyPriority('top')
+      const nextTop = Math.max(0, topValue) + barBottom
+      const applied = `${nextTop}px`
+      try {
+        el.style.setProperty('top', applied, 'important')
+        state.shiftedTop.set(el, { el, original, priority, applied })
+      } catch {
+        // 元素样式不可写时忽略
+      }
+    }
+  }
+
+  function scheduleTopShifts(delay = 250) {
+    if (!state.offsetApplied || IS_EXTENSION_PAGE) return
+    if (state.topShiftTimer !== null) window.clearTimeout(state.topShiftTimer)
+    state.topShiftTimer = window.setTimeout(() => {
+      state.topShiftTimer = null
+      if (state.offsetApplied) applyTopShifts()
+    }, delay)
+  }
+
+  function handleTopShiftResize() {
+    scheduleTopShifts(250)
+  }
+
+  function startTopShiftWatcher() {
+    if (IS_EXTENSION_PAGE) return
+    if (typeof window.MutationObserver === 'function' && document.body && !state.topShiftObserver) {
+      try {
+        state.topShiftObserver = new window.MutationObserver(() => scheduleTopShifts(280))
+        state.topShiftObserver.observe(document.body, { childList: true, subtree: true })
+      } catch {
+        state.topShiftObserver = null
+      }
+    }
+    window.addEventListener('resize', handleTopShiftResize)
+  }
+
+  function stopTopShiftWatcher() {
+    if (state.topShiftObserver) {
+      try {
+        state.topShiftObserver.disconnect()
+      } catch {
+        // 忽略
+      }
+      state.topShiftObserver = null
+    }
+    window.removeEventListener('resize', handleTopShiftResize)
   }
 
   function ensureHost() {
