@@ -1424,8 +1424,6 @@ async function openShare(card) {
       }
     }
     shareOtpauth.value = otpauth
-    await nextTick()
-    if (seq === shareSeq && shareVisible.value) renderShareQr()
   } catch (error) {
     if (seq !== shareSeq) return
     if (handleUnauthorized(error)) {
@@ -1437,6 +1435,23 @@ async function openShare(card) {
     if (seq === shareSeq) shareLoading.value = false
   }
 }
+
+/**
+ * 二维码必须在「加载结束且分享内容已渲染」之后绘制。
+ * 不能只在接口返回后立即画：导出较慢时弹窗早已 opened，而 shareLoading 仍为 true，
+ * 二维码区域的 v-else 尚未挂载，canvas ref 为空，会得到空白二维码框。
+ * 这里同时监听 loading 与 otpauth，并在 @opened 时补一次，覆盖快/慢两种时序。
+ */
+watch(
+  [shareLoading, shareOtpauth],
+  ([loading, otpauth]) => {
+    if (loading || !otpauth || !shareVisible.value) return
+    nextTick(() => {
+      if (shareVisible.value && !shareLoading.value && shareOtpauth.value) renderShareQr()
+    })
+  },
+  { flush: 'post' },
+)
 
 async function copyShareLink() {
   if (!shareOtpauth.value) return
