@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process'
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 const selfRelative = 'scripts/check-extension.mjs'
 const allowedBookmarkMethods = new Set(['getTree', 'get', 'getChildren', 'getSubTree', 'search'])
-const allowedPermissions = ['bookmarks', 'scripting', 'storage', 'tabs']
+const allowedPermissions = ['bookmarks', 'contextMenus', 'scripting', 'storage', 'tabs']
 
 let failures = 0
 let checks = 0
@@ -119,7 +119,7 @@ if (manifest) {
   const permissions = [...(manifest.permissions || [])].sort()
   assert(
     JSON.stringify(permissions) === JSON.stringify(allowedPermissions),
-    'permissions 仅为 bookmarks / storage / tabs / scripting',
+    'permissions 仅为 bookmarks / contextMenus / storage / tabs / scripting',
     permissions.join(', '),
   )
   assert(

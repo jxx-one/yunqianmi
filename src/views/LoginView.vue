@@ -126,11 +126,12 @@ onMounted(async () => {
         <div class="brand-copy">
           <p class="brand-eyebrow">
             <span class="eyebrow-dot" aria-hidden="true"></span>
-            云端签名与密钥管理
+            书签 · 密码 · 2FA 云端同步
           </p>
-          <h1>每一次签名，<br />都有据可查。</h1>
+          <h1>书签、密码与 2FA，<br />一处加密管理。</h1>
           <p class="brand-lead">
-            把签名任务、密钥与访问审计收进一个控制台，签发、验签、留痕一次完成。
+            跨设备同步云端书签、登录凭据与两步验证码；密码、备注与 2FA
+            密钥加密后保存，本地 Chrome 书签只读保护。
           </p>
           <ul class="brand-points">
             <li>
@@ -138,8 +139,8 @@ onMounted(async () => {
                 <el-icon><Lock /></el-icon>
               </span>
               <div>
-                <strong>密钥不出云端</strong>
-                <span>签名在安全边界内完成，原始密钥不落地浏览器。</span>
+                <strong>加密存储</strong>
+                <span>密码、备注与 2FA 密钥经 AES-256-GCM 加密后写入云端，列表接口不返回明文。</span>
               </div>
             </li>
             <li>
@@ -147,8 +148,8 @@ onMounted(async () => {
                 <el-icon><DocumentChecked /></el-icon>
               </span>
               <div>
-                <strong>过程自动留痕</strong>
-                <span>每次签发与访问都记录操作人、耗时与结果。</span>
+                <strong>本地书签只读</strong>
+                <span>扩展只展示与搜索这台 Chrome 的书签，不会新建、修改、移动或删除它们。</span>
               </div>
             </li>
             <li>
@@ -156,8 +157,8 @@ onMounted(async () => {
                 <el-icon><Monitor /></el-icon>
               </span>
               <div>
-                <strong>状态一眼看清</strong>
-                <span>签名量、成功率与免费额度集中呈现在总览。</span>
+                <strong>跨设备使用</strong>
+                <span>顶部书签栏、密码自动填充与 2FA 验证码，在新标签页和常用网页随时可用。</span>
               </div>
             </li>
           </ul>
@@ -198,10 +199,10 @@ onMounted(async () => {
             </div>
           </div>
           <p class="form-eyebrow">控制台登录</p>
-          <h2>登录你的工作台</h2>
+          <h2>登录云签密控制台</h2>
           <p class="form-desc">
-            使用管理员分配的账号继续。系统不开放注册，账号与密码由部署者在 Worker
-            中配置。
+            使用管理员账号登录，管理云端书签、密码与 2FA。系统不开放注册，账号与密码由部署者在
+            Worker 中配置。
           </p>
 
           <div v-if="errorMessage" class="form-error" role="alert">
@@ -283,7 +284,7 @@ onMounted(async () => {
             账号由部署者通过 Worker 环境变量配置，当前页面不展示任何登录凭据。
           </p>
 
-          <p class="form-foot">登录即表示你同意遵守平台的安全与审计规范。</p>
+          <p class="form-foot">密码与 2FA 密钥加密保存；请妥善保管账号密码与部署密钥。</p>
         </div>
         <div class="form-bottom">
           <span>v0.1.0 · 本地开发版</span>

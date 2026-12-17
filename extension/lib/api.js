@@ -352,6 +352,25 @@ export async function loginWithClientKey(key) {
 }
 
 /**
+ * 把当前页收藏为云端书签：POST /api/bookmarks { parentId, kind:'link', title?, url }。
+ * 只写入云端；不读写本机 Chrome 书签。parentId 缺省为 null（云端顶层）。
+ */
+export async function addCloudBookmark({ parentId = null, title = '', url = '' } = {}) {
+  const cleanUrl = typeof url === 'string' ? url.trim() : ''
+  if (cleanUrl === '') {
+    throw new ApiError('缺少书签网址。', { status: 400, code: 'INVALID_INPUT' })
+  }
+  const body = {
+    parentId: typeof parentId === 'string' && parentId !== '' ? parentId : null,
+    kind: 'link',
+    url: cleanUrl,
+  }
+  const cleanTitle = typeof title === 'string' ? title.trim() : ''
+  if (cleanTitle !== '') body.title = cleanTitle
+  return request('/api/bookmarks', { method: 'POST', body })
+}
+
+/**
  * 本地书签源同步：POST /api/client/bookmarks/sync { tree: ImportNode[] }。
  * 仅使用客户端 Bearer 令牌；服务端整棵替换该客户端账号的云端书签树。
  */

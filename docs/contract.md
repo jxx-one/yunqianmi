@@ -8,6 +8,7 @@
 - Web 控制台页面：总览、书签管理、密码管理、2FA 管理、客户端管理、系统设置。本版**不做**「政策列表」，不做注册。
 - 扩展客户端使用「网站地址 + 客户端密钥」登录（在 Web 控制台「客户端管理」中创建客户端并分配独立密钥）；每个客户端有独立的扩展设置（显示方式 / 自动填充 / 本地书签区）；同一时间最多一个客户端可作为「本地书签源」，把该电脑的 Chrome 本地书签单向同步到云端书签。
 - 扩展可在网页登录/注册提交时识别账号密码并提示保存到云端密码管理（不读取 Chrome 已保存的密码；Chrome 已保存密码通过 Web 密码管理的 Chrome CSV 导入）。
+- 浏览器右键菜单支持「收藏当前页到云签密」：扩展把当前页作为链接书签 `POST /api/bookmarks` 新增到云端顶层（`parentId: null`），不修改本机 Chrome 书签；未登录/401 时打开扩展设置页，结果用工具栏角标反馈。
 - 存储：Cloudflare Worker + D1（本地用 wrangler 的本地 D1），密码与 2FA 密钥用 `VAULT_KEY` 做 AES-256-GCM 加密后入库。
 - **绝对禁止**：任何代码通过 `chrome.bookmarks.create/update/remove/move/import` 或覆盖书签文件的方式修改本机 Chrome 书签。扩展对本地书签**只读**（仅 `chrome.bookmarks.getTree/get/getChildren/getSubTree/search`）。云端书签只存在于 Worker + D1。
 - Chrome 不允许扩展向 `chrome://bookmarks` 注入，因此书签展示做两个入口：**接管新标签页** + **普通网页顶部书签栏（Content Script，Shadow DOM）**，后台设置显示方式。
@@ -230,10 +231,11 @@ extension/
 ```
 
 - `manifest_version: 3`，`newtab` 用 `chrome_url_overrides: { "newtab": "newtab.html" }`。
-- `permissions`: `bookmarks`, `storage`, `tabs`, `scripting`（够用即可，不要多要）；`host_permissions`: `["<all_urls>"]`（自动填充与书签栏需要所有普通网页；API 地址也可任意）。
+- `permissions`: `bookmarks`, `contextMenus`, `storage`, `tabs`, `scripting`（够用即可，不要多要）；`host_permissions`: `["<all_urls>"]`（自动填充与书签栏需要所有普通网页；API 地址也可任意）。
 - content scripts：`bar.js`（`run_at: document_idle`，只注入顶层 frame）；`autofill.js`（`all_frames: true`，`run_at: document_idle`）；`save-password.js`（`all_frames: true`，`run_at: document_idle`，只监听提交/按钮/Enter，不阻止表单提交）。
 - `web_accessible_resources` 按需。
 - **本地书签只读**：扩展中对 `chrome.bookmarks` 只允许 `getTree/get/getChildren/getSubTree/search`。禁止出现 `chrome.bookmarks.create/update/remove/removeTree/move/import`。本地书签只用于展示与搜索；界面上标「本地书签 · 只读」。新建/编辑/排序/删除/导入只操作云端 API。
+- **右键收藏当前页**：`contextMenus` 在 http/https 页面注册「收藏当前页到云签密」；点击后取当前页 http/https URL 与标签标题（≤200 字符，缺省回退主机名/URL），带客户端 Bearer 令牌调用 `POST /api/bookmarks { parentId: null, kind: "link", title, url }` 新增云端顶层书签；成功清后台缓存并显示绿色 `✓` 角标约 2.5 秒，失败显示 `!`；未登录/401 打开 `options.html?setup=1`；不发送页面正文、不修改本机书签；重复收藏不做 URL 去重。
 - API base（网站地址）：`chrome.storage.local` 的 `apiBase`，默认 `http://127.0.0.1:8787`，首次配置/设置里可改（去掉末尾斜杠）；token 存 `extToken`、用户 `extUser`，新增 `extClient`（`{id,name}`）与 `extAuthMode:"client"`。修改地址会清除旧 token。
 - **首次配置（网站地址 + 客户端密钥）**：安装/更新且尚未完成客户端登录时自动打开 `options.html?setup=1`。options/popup/newtab 的未登录表单都包含「网站地址」与「客户端密钥」两个字段，一次提交完成保存地址 + `POST /api/auth/client-login {key}`，成功后写入 `extToken/extUser/extTokenExpiresAt/extClient/extAuthMode:"client"`；失败/失效清 token 并中文提示重新配置。已登录可查看客户端名称/角色「扩展客户端」、退出、打开控制台、修改地址/测试连接。
   - 旧版本用账号密码拿到的 token（没有 `extClient` / `extAuthMode:"client"`）视为未配置客户端登录，扩展启动时清除并要求按「网站地址 + 客户端密钥」重新配置；旧 `/api/auth/login` 后端保留兼容但扩展 UI 不再使用。

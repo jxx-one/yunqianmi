@@ -1,5 +1,6 @@
 import {
   ApiError,
+  addCloudBookmark,
   getAuthState,
   normalizeApiBase,
   request,
@@ -85,6 +86,168 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if ('extClient' in changes || 'extAuthMode' in changes) scheduleLocalSync()
 })
+
+/* ------------------------------------------------------------------ */
+/* 右键菜单：收藏当前页到云端书签（只写云端，不读写本机书签）                */
+/* ------------------------------------------------------------------ */
+
+const BOOKMARK_MENU_ID = 'yqm-bookmark-current-page'
+const BOOKMARK_MENU_TITLE = '收藏当前页到云签密'
+const BOOKMARK_MENU_CONTEXTS = [
+  'page',
+  'frame',
+  'selection',
+  'link',
+  'image',
+  'video',
+  'audio',
+  'editable',
+]
+const BOOKMARK_MENU_URL_PATTERNS = ['http://*/*', 'https://*/*']
+const MAX_BOOKMARK_TITLE_LENGTH = 200
+
+let badgeTimer = null
+
+function setActionBadge(text, color) {
+  try {
+    if (!chrome.action) return
+    if (typeof chrome.action.setBadgeBackgroundColor === 'function') {
+      const coloring = chrome.action.setBadgeBackgroundColor({ color })
+      if (coloring && typeof coloring.catch === 'function') coloring.catch(() => {})
+    }
+    if (typeof chrome.action.setBadgeText === 'function') {
+      const painting = chrome.action.setBadgeText({ text })
+      if (painting && typeof painting.catch === 'function') painting.catch(() => {})
+    }
+  } catch {
+    // 某些环境没有 action badge 能力时忽略反馈
+  }
+}
+
+/** 用工具栏角标给出轻量反馈（✓ 成功 / ! 失败），2.5 秒后自动清除。 */
+function flashBadge(text, color) {
+  setActionBadge(text, color)
+  if (badgeTimer !== null) clearTimeout(badgeTimer)
+  badgeTimer = setTimeout(() => {
+    badgeTimer = null
+    setActionBadge('', '#000000')
+  }, 2500)
+}
+
+/** 创建或更新右键菜单项（Service Worker 每次启动都会执行，重复更新是幂等的）。 */
+function ensureBookmarkContextMenu() {
+  try {
+    const menus = chrome.contextMenus
+    if (!menus || typeof menus.create !== 'function') return
+    const props = {
+      id: BOOKMARK_MENU_ID,
+      title: BOOKMARK_MENU_TITLE,
+      contexts: BOOKMARK_MENU_CONTEXTS,
+      documentUrlPatterns: BOOKMARK_MENU_URL_PATTERNS,
+    }
+    const create = () => {
+      try {
+        menus.create(props, () => {
+          void chrome.runtime.lastError
+        })
+      } catch {
+        // 菜单创建失败不影响其他功能
+      }
+    }
+    if (typeof menus.update !== 'function') {
+      create()
+      return
+    }
+    try {
+      menus.update(
+        BOOKMARK_MENU_ID,
+        { title: props.title, contexts: props.contexts },
+        () => {
+          if (chrome.runtime.lastError) create()
+        },
+      )
+    } catch {
+      create()
+    }
+  } catch {
+    // 忽略：菜单能力不可用
+  }
+}
+
+/** 从菜单/标签信息里取当前页的 http/https 地址（优先页面 URL，其次是标签 URL / frame URL）。 */
+function bookmarkUrlFromInfo(info, tab) {
+  const candidates = [
+    info && info.pageUrl,
+    tab && tab.url,
+    info && info.frameUrl,
+  ]
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string' || candidate === '') continue
+    try {
+      const parsed = new URL(candidate)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed
+    } catch {
+      // 继续尝试下一个候选地址
+    }
+  }
+  return null
+}
+
+function bookmarkTitleFromTab(tab, parsedUrl) {
+  const raw = tab && typeof tab.title === 'string' ? tab.title.replace(/\s+/g, ' ').trim() : ''
+  const text = raw || parsedUrl.hostname || parsedUrl.href
+  return Array.from(text).slice(0, MAX_BOOKMARK_TITLE_LENGTH).join('')
+}
+
+/**
+ * 右键菜单点击：把当前页作为链接书签写入云端顶层（parentId: null）。
+ * 未登录/401 时打开首次配置页；成功/失败用角标提示。不触碰本机 Chrome 书签。
+ */
+async function handleBookmarkCurrentPage(info, tab) {
+  const parsedUrl = bookmarkUrlFromInfo(info, tab)
+  if (!parsedUrl) {
+    flashBadge('!', '#d03050')
+    return
+  }
+
+  let auth
+  try {
+    auth = await getAuthState()
+  } catch {
+    auth = null
+  }
+  if (!auth || typeof auth.token !== 'string' || auth.token === '') {
+    flashBadge('!', '#d03050')
+    openSetupPage()
+    return
+  }
+
+  const title = bookmarkTitleFromTab(tab, parsedUrl)
+  try {
+    await addCloudBookmark({ parentId: null, title, url: parsedUrl.href })
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) openSetupPage()
+    flashBadge('!', '#d03050')
+    return
+  }
+
+  // 新书签已写入云端：清掉后台缓存，让书签栏/新标签页在下一次刷新时尽快看到。
+  clearCaches()
+  flashBadge('✓', '#16a34a')
+}
+
+if (
+  chrome.contextMenus &&
+  chrome.contextMenus.onClicked &&
+  typeof chrome.contextMenus.onClicked.addListener === 'function'
+) {
+  chrome.contextMenus.onClicked.addListener((info, tab) => {
+    if (!info || info.menuItemId !== BOOKMARK_MENU_ID) return
+    Promise.resolve()
+      .then(() => handleBookmarkCurrentPage(info, tab))
+      .catch(() => {})
+  })
+}
 
 /* ------------------------------------------------------------------ */
 /* 首次配置引导：安装/更新后打开「网站地址 + 客户端密钥」配置页              */
@@ -784,6 +947,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 /* 启动：注册书签变化监听并尝试一次初始同步（无客户端 token 时自动跳过）      */
 /* ------------------------------------------------------------------ */
 
+ensureBookmarkContextMenu()
 registerBookmarkEvents()
 if (chrome.runtime.onStartup && typeof chrome.runtime.onStartup.addListener === 'function') {
   chrome.runtime.onStartup.addListener(() => scheduleLocalSync(LOCAL_SYNC_BOOT_DELAY_MS))

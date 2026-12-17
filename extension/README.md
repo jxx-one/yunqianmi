@@ -1,8 +1,8 @@
 # 云签密 Chrome 扩展（MV3）
 
-纯 JavaScript、无构建步骤的 Chrome Manifest V3 扩展：接管新标签页作为书签页，在普通网页顶部显示紧凑书签栏，为登录/注册表单提供账号密码保存提示，并为密码输入框提供自动填充浮窗与 2FA 验证码。
+纯 JavaScript、无构建步骤的 Chrome Manifest V3 扩展：接管新标签页作为书签页，在普通网页顶部显示紧凑书签栏，为登录/注册表单提供账号密码保存提示，并为密码输入框提供自动填充浮窗与 2FA 验证码；支持右键把当前页收藏到云端书签。
 
-> 本地书签只读。扩展只展示与搜索这台 Chrome 的书签，不会新建、修改、移动、删除或导入本地书签；云端书签的编辑全部在 Web 控制台完成（开启「本地书签源」时，扩展只把本地书签单向同步到云端，不修改本地）。
+> 本地书签只读。扩展只展示与搜索这台 Chrome 的书签，不会新建、修改、移动、删除或导入本地书签；云端书签的编辑在 Web 控制台完成（右键「收藏当前页到云签密」可把当前页新增为云端书签顶层链接；开启「本地书签源」时，扩展只把本地书签单向同步到云端，不修改本地）。
 >
 > 首次配置只需两项：**网站地址（API 地址）+ 客户端密钥**。客户端密钥在 Web 控制台「客户端管理」中为每个客户端创建；扩展不再使用账号密码登录。
 
@@ -11,8 +11,8 @@
 | 文件 | 作用 |
 | --- | --- |
 | `manifest.json` | MV3 清单：权限、新标签页覆盖、service worker、content scripts（bar / autofill / save-password） |
-| `background.js` | Service Worker：书签栏/自动填充数据代理与缓存；待保存密码暂存（session）；本地书签源同步调度；首次安装/更新引导 |
-| `lib/api.js` | API 地址与令牌存取、客户端密钥登录 `loginWithClientKey`、`extClient`/`extAuthMode`、旧 token 兼容、Bearer 请求、本地同步与保存密码封装 |
+| `background.js` | Service Worker：书签栏/自动填充数据代理与缓存；右键菜单「收藏当前页到云签密」；待保存密码暂存（session）；本地书签源同步调度；首次安装/更新引导 |
+| `lib/api.js` | API 地址与令牌存取、客户端密钥登录 `loginWithClientKey`、`extClient`/`extAuthMode`、旧 token 兼容、Bearer 请求、收藏当前页 `addCloudBookmark`、本地同步与保存密码封装 |
 | `lib/domain.js` | 按契约做域名匹配（点号边界、端口、大小写） |
 | `lib/settings.js` | 显示方式 / 自动填充 / 本地书签区 / 本地书签源设置的归一化 |
 | `lib/bookmarks.js` | 云端节点转树、本地树整理（只读）、本地书签树转 ImportNode[]、搜索过滤 |
@@ -101,6 +101,14 @@
   - 以及始终可见的「本地书签 · 只读保护」说明与页脚「打开 Web 控制台 / 打开控制台设置」。
 - 修改地址会清除令牌并回到首次配置视图，预填新地址并提示重新登录。退出登录只清除扩展本地令牌，不影响 Web 控制台。
 
+## 右键收藏当前页到云端书签
+
+- 权限：`contextMenus`。Service Worker 启动时在 http/https 页面的右键菜单注册「**收藏当前页到云签密**」（`page / frame / selection / link / image / video / audio / editable` 上下文，`documentUrlPatterns: ["http://*/*", "https://*/*"]`；`chrome://` 等内部页面不会出现）。
+- 点击后：取 `info.pageUrl`（其次标签页 URL、frame URL），只接受 http/https；标题取标签页标题（去空白，最多 200 字符，为空回退主机名/URL）；调用 `POST /api/bookmarks`，携带客户端 Bearer 令牌，请求体 `{ parentId: null, kind: "link", title, url }`，写入**云端书签顶层**。
+- 反馈：成功后清后台书签/设置缓存（书签栏下一次刷新即可看到），工具栏角标显示绿色 `✓` 约 2.5 秒；失败显示红色 `!`；未登录或令牌 401 时还会自动打开扩展设置页（`options.html?setup=1`）重新配置。
+- 边界：只新增云端书签，不读写本机 Chrome 书签；重复收藏会新增重复条目，可在 Web 控制台整理/移动/删除；不发送页面内容，只发送页面标题与 URL。
+- 失败静默处理（无页面弹窗、不记录标题/URL 日志）；角标不可用时不影响收藏功能。
+
 ## 本地书签源 · 扩展端实时同步
 
 - Web 控制台「客户端管理」中每个客户端有「本地书签源」开关，同一时间仅一个客户端可为源。开启后，扩展把本机 Chrome 书签**单向同步覆盖到云端书签**；从不修改本机书签。
@@ -143,6 +151,7 @@
 - `chrome.bookmarks.getTree()`：Service Worker 为书签栏读取本地树、为本地书签源同步读取本地树（均为只读）。
 - 书签变更事件监听：`onCreated`、`onChanged`、`onRemoved`、`onMoved`、`onChildrenReordered`、`onImportEnded` 仅作为「本地书签源」同步的触发通知，不携带写入行为。
 - 扩展中没有任何书签写入调用（新建、修改、移动、删除、导入等），也没有书签 HTML 文件读取逻辑（HTML/JSON 导入在 Web 控制台服务端完成）。
+- 右键「收藏当前页到云签密」只调用 `POST /api/bookmarks` 写云端，不调用任何本地书签写 API。
 - 本地书签区标题/页脚明确标注「本地书签 · 只读」；扩展界面没有本地书签的新建、编辑、拖动、删除按钮。
 - 新标签页不再直接渲染本地/云端整页列表，紧凑书签栏中的本地书签面板同样只读。
 - 「本地书签源」同步只读取本机书签并 POST 到云端书签接口，由服务端替换云端树；不会调用任何本地书签写 API。
@@ -162,9 +171,10 @@ node extension/scripts/check-extension.mjs
 - **待保存密码**：`chrome.storage.session` 最多暂存 120 秒、最多 10 个域名；同 domain 覆盖；成功/暂不/关闭/超时/退出登录即清理；不写本地存储、不写日志；保存请求只 POST 到配置的云端 API。
 - **自动填充密码**：只在点击填充时从弹窗发送到当前页面的隔离 world content script；不写入页面 DOM 文本，不存入书签/搜索缓存，不发送到其他域名。弹窗本身不显示密码原文。
 - **本地书签源**：只上传转换后的书签标题/链接树与客户端令牌，目标为当前配置的网站地址；不上传页面内容、密码、Cookie 或其它数据。
+- **右键收藏**：只发送当前页标题与 URL（以及客户端令牌）到配置的云端 API 新增书签；不修改本机书签，不采集页面正文或表单内容。
 - **不可信内容**：API、书签、客户端名称等统一通过 `textContent` / 安全创建节点渲染；链接 `href` 只接受 `http:`/`https:`；不可信值不进入事件处理器属性。
 - **资源**：不加载远程脚本、不动态执行字符串、不使用远程字体或第三方 favicon；图标为内联 SVG。
-- **权限**：`bookmarks`（只读读取本地树与事件监听）、`storage`（令牌、地址、折叠状态、session 待保存密码）、`tabs`（读取当前标签 URL、打开控制台/新标签页、发填充消息）、`scripting`（补注入 autofill）；`host_permissions: ["<all_urls>"]` 用于普通网页上的书签栏/自动填充以及任意 API 地址。没有 `cookies`、`webRequest`、`history`、`alarms` 等额外权限。
+- **权限**：`bookmarks`（只读读取本地树与事件监听）、`contextMenus`（右键「收藏当前页到云签密」菜单）、`storage`（令牌、地址、折叠状态、session 待保存密码）、`tabs`（读取当前标签 URL、打开控制台/新标签页、发填充消息）、`scripting`（补注入 autofill）；`host_permissions: ["<all_urls>"]` 用于普通网页上的书签栏/自动填充以及任意 API 地址。没有 `cookies`、`webRequest`、`history`、`alarms` 等额外权限。
 
 ## 已知边界与风险
 
@@ -178,3 +188,4 @@ node extension/scripts/check-extension.mjs
 - Chrome 保存的密码扩展无法读取；Web 端仍使用 CSV/导出文件导入或手动添加，扩展只提供「已登录表单保存提示」与自动填充。
 - 新标签页不再提供整页书签列表；这是产品要求（只保留紧凑顶部书签栏）。如需查看本地/云端书签请用顶部书签栏的下拉/面板或搜索。
 - 本版没有扩展端的注册/改密码功能；Web 控制台仍使用管理员账号登录。生产部署请使用 HTTPS 的 API 地址，并为后端配置真实的 `VAULT_KEY` 与 `SESSION_SECRET`。
+- 右键收藏只对 http/https 页面显示，且只写入云端顶层；重复收藏会新增重复条目（当前不做 URL 去重）。未登录或 401 时会打开扩展设置页；成功/失败仅通过工具栏角标（✓ / !）反馈，不弹页面提示。
