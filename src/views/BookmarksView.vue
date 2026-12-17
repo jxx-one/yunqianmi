@@ -55,6 +55,8 @@ const MAX_DEPTH = 200
 /** 非 http/https 协议（含 javascript: 等）一律不允许作为书签网址。 */
 const BLOCKED_PROTOCOL =
   /^(javascript|data|file|vbscript|blob|about|chrome|chrome-extension|edge|mailto|tel|sms|ftp|ftps|ws|wss):/i
+/** 批量删除的并发上限：各根节点互不包含，限流并发避免一次打满请求。 */
+const BATCH_DELETE_CONCURRENCY = 4
 
 function sortOrderOf(node) {
   const value = Number(node?.sortOrder)
@@ -264,6 +266,11 @@ const importResult = ref(null)
 const importError = ref('')
 const fileInputRef = ref(null)
 
+/* 批量选择与批量删除 */
+const selectedIds = ref(new Set())
+const batchDeleting = ref(false)
+const batchError = ref('')
+
 /* 新建 / 编辑弹窗 */
 const formVisible = ref(false)
 const formSubmitting = ref(false)
@@ -284,6 +291,8 @@ const dragNodeId = ref(null)
 const dragSource = ref('')
 const dropTarget = ref(null)
 const DEFAULT_MOVE_FLAGS = { canMoveUp: false, canMoveDown: false }
+/** 本次指针按下是否发生在卡片复选框等控件上：用于阻止从复选框启动卡片拖拽。 */
+let dragBlockedByControl = false
 
 let alive = true
 let requestSeq = 0
@@ -338,6 +347,22 @@ const searchResults = computed(() => {
 const visibleNodes = computed(() => (hasQuery.value ? searchResults.value : currentChildren.value))
 const rootEmpty = computed(() => status.value === 'success' && nodes.value.length === 0)
 
+/* 批量选择派生：只作用于当前可见卡片；切换文件夹 / 搜索 / 重新加载时清空。 */
+const selectedCount = computed(() => selectedIds.value.size)
+const allVisibleSelected = computed(
+  () =>
+    visibleNodes.value.length > 0 &&
+    visibleNodes.value.every((node) => selectedIds.value.has(node.id)),
+)
+const someVisibleSelected = computed(
+  () =>
+    !allVisibleSelected.value &&
+    visibleNodes.value.some((node) => selectedIds.value.has(node.id)),
+)
+const batchSelectLabel = computed(() =>
+  hasQuery.value ? '全选搜索结果' : '全选当前文件夹',
+)
+
 /** 同类型内上移 / 下移是否可用；搜索态下卡片菜单不提供排序，故标记全部禁用。 */
 const moveFlagsMap = computed(() => {
   const map = new Map()
@@ -354,13 +379,14 @@ const moveFlagsMap = computed(() => {
   return map
 })
 
-/** 任一写操作（刷新 / 导入 / 提交表单 / 卡片忙碌）进行中：统一禁用按钮并锁拖拽。 */
+/** 任一写操作（刷新 / 导入 / 提交表单 / 卡片忙碌 / 批量删除）进行中：统一禁用按钮并锁拖拽。 */
 const busyAll = computed(
   () =>
     refreshing.value ||
     importing.value ||
     formSubmitting.value ||
-    movingId.value !== null,
+    movingId.value !== null ||
+    batchDeleting.value,
 )
 const canDragAll = computed(() => !hasQuery.value && !busyAll.value)
 const canDragTree = computed(() => !busyAll.value)
@@ -410,6 +436,7 @@ const importResultText = computed(() => {
 
 function handleUnauthorized() {
   clearSession()
+  clearSelection()
   refreshing.value = false
   formVisible.value = false
   moveVisible.value = false
@@ -447,6 +474,8 @@ async function loadBookmarks({ background = false } = {}) {
     const data = await listBookmarks()
     if (!alive || seq !== requestSeq) return
     nodes.value = normalizeNodes(data)
+    // 刷新 / 重新加载成功后清空批量选择（批量删除后的重试用例由 batchError 单独维护）。
+    clearSelection()
     ensureSelectionValid()
     status.value = 'success'
     errorMessage.value = ''
@@ -492,22 +521,83 @@ onBeforeUnmount(() => {
   alive = false
 })
 
+/* ----------------------------- 批量选择 ----------------------------- */
+
+function replaceSelection(ids) {
+  selectedIds.value = new Set(ids)
+}
+
+/** 清空选择与批量失败提示：切换文件夹、搜索、刷新 / 重载时调用。 */
+function clearSelection() {
+  if (selectedIds.value.size) selectedIds.value = new Set()
+  if (batchError.value) batchError.value = ''
+}
+
+function isNodeSelected(nodeId) {
+  return selectedIds.value.has(nodeId)
+}
+
+function toggleSelection(nodeId, checked) {
+  if (busyAll.value) return
+  if (checked && !visibleNodes.value.some((node) => node.id === nodeId)) return
+  const next = new Set(selectedIds.value)
+  if (checked) next.add(nodeId)
+  else next.delete(nodeId)
+  selectedIds.value = next
+  if (batchError.value) batchError.value = ''
+}
+
+/** 全选 / 取消全选当前可见卡片（搜索态为全部搜索结果）。 */
+function toggleSelectAllVisible(checked) {
+  if (busyAll.value) return
+  replaceSelection(checked ? visibleNodes.value.map((node) => node.id) : [])
+  if (batchError.value) batchError.value = ''
+}
+
+/** 节点被移出当前视图 / 删除后，把已选集合收敛到仍可见的卡片，避免出现隐藏选中。 */
+function pruneSelectionToVisible() {
+  if (!selectedIds.value.size) return
+  const visibleSet = new Set(visibleNodes.value.map((node) => node.id))
+  const next = new Set()
+  for (const id of selectedIds.value) {
+    if (visibleSet.has(id)) next.add(id)
+  }
+  if (next.size === selectedIds.value.size) return
+  selectedIds.value = next
+  if (batchError.value) batchError.value = ''
+}
+
+function dismissBatchError() {
+  if (batchDeleting.value) return
+  batchError.value = ''
+}
+
+// 搜索词变化会切换可见集合，清空选择避免误删当前看不到的项目。
+watch(searchQuery, () => {
+  clearSelection()
+})
+
 /* ----------------------------- 文件夹选择与打开 ----------------------------- */
 
 function selectFolder(folderId) {
+  if (batchDeleting.value) return
   if (folderId !== null) {
     const folder = nodeIndex.value.get(folderId)
     if (!folder || folder.kind !== 'folder') return
   }
   selectedId.value = folderId
   searchQuery.value = ''
+  clearSelection()
 }
 
 function clearSearch() {
+  if (batchDeleting.value) return
   searchQuery.value = ''
+  clearSelection()
 }
 
 function openNode(node) {
+  if (batchDeleting.value) return
   if (node.kind === 'folder') {
     selectFolder(node.id)
     return
@@ -756,12 +846,8 @@ async function requestDelete(node) {
   movingId.value = node.id
   try {
     await deleteBookmark(node.id)
-    const removed = collectSubtreeIds(node.id, groups.value)
-    nodes.value = nodes.value.filter((item) => !removed.has(item.id))
-    if (selectedId.value && removed.has(selectedId.value)) {
-      selectedId.value = node.parentId ?? null
-    }
-    ensureSelectionValid()
+    const removed = removeSubtreeNodesLocally([node.id])
+    pruneSelectionToVisible()
     ElMessage.success(
       node.kind === 'folder' && removed.size > 1
         ? `已删除文件夹及 ${removed.size - 1} 个子项`
@@ -773,6 +859,256 @@ async function requestDelete(node) {
     showError(error, '删除失败，请稍后再试。')
   } finally {
     movingId.value = null
+  }
+}
+
+/* ----------------------------- 批量删除 ----------------------------- */
+
+/** 统计 id 集合中实际存在的文件夹 / 书签数量（忽略已不存在的 id）。 */
+function countNodesByIds(ids) {
+  let folders = 0
+  let links = 0
+  for (const id of ids) {
+    const node = nodeIndex.value.get(id)
+    if (!node) continue
+    if (node.kind === 'folder') folders += 1
+    else links += 1
+  }
+  return { folders, links, total: folders + links }
+}
+
+function describeNodeCounts(folders, links) {
+  const parts = []
+  if (folders > 0) parts.push(`文件夹 ${folders} 个`)
+  if (links > 0) parts.push(`书签 ${links} 条`)
+  return parts.join('、')
+}
+
+/**
+ * 批量删除去重：若同时选中文件夹及其后代，只保留最上层节点。
+ * 后端 DELETE /api/bookmarks/:id 会递归删除后代：重复请求后代既多余，还可能因已被删除而报错。
+ */
+function resolveBatchDeleteRoots(selected) {
+  const chosen = selected instanceof Set ? selected : new Set(selected)
+  const ordered = []
+  const seen = new Set()
+  for (const node of visibleNodes.value) {
+    if (chosen.has(node.id) && !seen.has(node.id)) {
+      seen.add(node.id)
+      ordered.push(node)
+    }
+  }
+  // 防御：正常选择都来自当前可见卡片；若集合里混入不可见节点，也按索引去重纳入。
+  for (const id of chosen) {
+    if (seen.has(id)) continue
+    const node = nodeIndex.value.get(id)
+    if (!node) continue
+    seen.add(id)
+    ordered.push(node)
+  }
+
+  return ordered.filter((node) => {
+    let parentId = node.parentId ?? null
+    let guard = 0
+    const visited = new Set([node.id])
+    while (parentId && guard < MAX_DEPTH && !visited.has(parentId)) {
+      if (chosen.has(parentId)) return false // 祖先文件夹也在选中集合中，会随祖先一并删除
+      const parent = nodeIndex.value.get(parentId)
+      if (!parent) break
+      visited.add(parentId)
+      parentId = parent.parentId ?? null
+      guard += 1
+    }
+    return true
+  })
+}
+
+/** 计算本次批量删除的确认与结果文案所需计数（影响范围含文件夹的未选中后代）。 */
+function summarizeBatchDelete(roots, selected) {
+  const selectedStats = countNodesByIds(selected)
+  const affectedIds = new Set()
+  for (const root of roots) {
+    for (const id of collectSubtreeIds(root.id, groups.value)) affectedIds.add(id)
+  }
+  const affectedStats = countNodesByIds(affectedIds)
+  const rootStats = countNodesByIds(new Set(roots.map((node) => node.id)))
+  return {
+    selectedCount: selectedStats.total,
+    selectedFolders: selectedStats.folders,
+    selectedLinks: selectedStats.links,
+    rootCount: roots.length,
+    rootFolders: rootStats.folders,
+    rootLinks: rootStats.links,
+    affectedTotal: affectedStats.total,
+    affectedFolders: affectedStats.folders,
+    affectedLinks: affectedStats.links,
+    redundantSelected: Math.max(0, selectedStats.total - roots.length),
+  }
+}
+
+function buildBatchDeleteConfirmText(stats) {
+  if (stats.affectedFolders === 0) {
+    return `已选择 ${stats.selectedCount} 项书签，确认批量删除吗？删除后不可恢复。`
+  }
+  const parts = [
+    `已选择 ${stats.selectedCount} 项（${describeNodeCounts(stats.selectedFolders, stats.selectedLinks)}）`,
+  ]
+  if (stats.redundantSelected > 0) {
+    parts.push(
+      `其中 ${stats.redundantSelected} 项位于所选文件夹内，会随文件夹一并删除，无需重复请求`,
+    )
+  }
+  return (
+    `${parts.join('；')}。去重后实际执行 ${stats.rootCount} 次删除（${describeNodeCounts(stats.rootFolders, stats.rootLinks)}）；` +
+    `删除文件夹会连同其全部子项一起递归删除，共影响 ${stats.affectedTotal} 项（${describeNodeCounts(stats.affectedFolders, stats.affectedLinks)}）。` +
+    '删除后不可恢复。'
+  )
+}
+
+function batchSuccessMessage(stats) {
+  if (stats.affectedFolders === 0) return `已删除 ${stats.affectedLinks} 条书签`
+  return `已删除 ${stats.affectedTotal} 项（${describeNodeCounts(stats.affectedFolders, stats.affectedLinks)}）`
+}
+
+/**
+ * 从本地 nodes 移除若干根节点及其整棵子树（删除成功后的即时反馈，随后仍会刷新列表校准）。
+ * 若当前所在文件夹被删除，则回退到该根节点的父级；同时把已删节点移出选择集合。
+ */
+function removeSubtreeNodesLocally(rootIds) {
+  const list = (Array.isArray(rootIds) ? rootIds : [rootIds]).filter(
+    (id) => typeof id === 'string' && id,
+  )
+  const removed = new Set()
+  for (const rootId of list) {
+    for (const id of collectSubtreeIds(rootId, groups.value)) removed.add(id)
+  }
+  if (!removed.size) return removed
+
+  if (selectedId.value && removed.has(selectedId.value)) {
+    let fallbackParentId = null
+    for (const rootId of list) {
+      if (collectSubtreeIds(rootId, groups.value).has(selectedId.value)) {
+        fallbackParentId = nodeIndex.value.get(rootId)?.parentId ?? null
+        break
+      }
+    }
+    selectedId.value = fallbackParentId
+  }
+
+  nodes.value = nodes.value.filter((node) => !removed.has(node.id))
+
+  if (selectedIds.value.size) {
+    const next = new Set()
+    for (const id of selectedIds.value) {
+      if (!removed.has(id)) next.add(id)
+    }
+    if (next.size !== selectedIds.value.size) {
+      selectedIds.value = next
+      if (batchError.value) batchError.value = ''
+    }
+  }
+  ensureSelectionValid()
+  return removed
+}
+
+async function requestBatchDelete() {
+  if (busyAll.value || batchDeleting.value) return
+  const snapshot = new Set([...selectedIds.value].filter((id) => nodeIndex.value.has(id)))
+  if (!snapshot.size) {
+    clearSelection()
+    return
+  }
+  const roots = resolveBatchDeleteRoots(snapshot)
+  if (!roots.length) {
+    clearSelection()
+    return
+  }
+  const stats = summarizeBatchDelete(roots, snapshot)
+
+  try {
+    await ElMessageBox.confirm(buildBatchDeleteConfirmText(stats), '批量删除', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  if (busyAll.value || !alive) return
+
+  batchError.value = ''
+  batchDeleting.value = true
+  const succeeded = []
+  const failed = []
+  let unauthorized = false
+  try {
+    // 各根节点子树互不包含（已去重），因此可安全并发；固定并发上限避免一次打满请求。
+    let cursor = 0
+    async function deleteNext() {
+      while (!unauthorized) {
+        const index = cursor
+        cursor += 1
+        if (index >= roots.length) return
+        const node = roots[index]
+        try {
+          await deleteBookmark(node.id)
+          succeeded.push(node)
+        } catch (error) {
+          // 节点已不存在（例如被其他窗口删除）等价于删除目标已达成，避免重试一直卡在 404。
+          if (error?.status === 404) {
+            succeeded.push(node)
+            continue
+          }
+          if (error?.status === 401) {
+            unauthorized = true
+            return
+          }
+          failed.push(node)
+        }
+      }
+    }
+    await Promise.all(
+      Array.from(
+        { length: Math.min(BATCH_DELETE_CONCURRENCY, roots.length) },
+        () => deleteNext(),
+      ),
+    )
+    if (!alive) return
+    if (unauthorized) {
+      handleUnauthorized()
+      return
+    }
+
+    // 失败根节点及其已选后代：这些项目需要保留选中，供「重试失败项」继续删除。
+    const failedAffected = new Set()
+    for (const node of failed) {
+      for (const id of collectSubtreeIds(node.id, groups.value)) failedAffected.add(id)
+    }
+    const failedSelectedIds = [...snapshot].filter((id) => failedAffected.has(id))
+    const succeededSelectedCount = snapshot.size - failedSelectedIds.length
+
+    // 请求全部结束后再统一更新本地列表，避免删除过程中卡片跳动。
+    removeSubtreeNodesLocally(succeeded.map((node) => node.id))
+
+    if (!failed.length) {
+      clearSelection()
+      ElMessage.success(batchSuccessMessage(stats))
+      await loadBookmarks({ background: true })
+      return
+    }
+
+    selectedIds.value = new Set(failedSelectedIds.filter((id) => nodeIndex.value.has(id)))
+    batchError.value =
+      succeededSelectedCount > 0
+        ? `所选项目中已删除 ${succeededSelectedCount} 项，${failedSelectedIds.length} 项删除失败；失败项已保留选中，可点击「重试失败项」再次尝试。`
+        : `${failedSelectedIds.length} 项删除失败；失败项已保留选中，可点击「重试失败项」再次尝试。`
+    ElMessage.error(
+      succeededSelectedCount > 0
+        ? `批量删除部分失败：已删除 ${succeededSelectedCount} 项，${failedSelectedIds.length} 项未删除`
+        : `批量删除失败：${failedSelectedIds.length} 项未删除`,
+    )
+  } finally {
+    batchDeleting.value = false
   }
 }
 
@@ -805,6 +1141,7 @@ async function moveWithinFolder(node, direction) {
     if (data?.nodes) nodes.value = normalizeNodes(data)
     else await reloadSilently()
     ensureSelectionValid()
+    pruneSelectionToVisible()
     ElMessage.success(direction === 'up' ? '已上移' : '已下移')
   } catch (error) {
     showError(error, '调整顺序失败，请稍后再试。')
@@ -822,6 +1159,7 @@ async function moveTo(node, parentId, index, successMessage) {
     if (data?.nodes) nodes.value = normalizeNodes(data)
     else await reloadSilently()
     ensureSelectionValid()
+    pruneSelectionToVisible()
     ElMessage.success(successMessage)
   } catch (error) {
     showError(error, '移动失败，请稍后再试。')
@@ -884,6 +1222,7 @@ async function confirmMove() {
     if (data?.nodes) nodes.value = normalizeNodes(data)
     else await reloadSilently()
     ensureSelectionValid()
+    pruneSelectionToVisible()
     moveVisible.value = false
     ElMessage.success(
       targetParentId
@@ -982,6 +1321,7 @@ async function handleFileChange(event) {
     nodes.value = normalizeNodes(data)
     selectedId.value = null
     searchQuery.value = ''
+    clearSelection()
     ensureSelectionValid()
     refreshError.value = ''
     const added = data?.added && typeof data.added === 'object' ? data.added : {}
@@ -1016,7 +1356,18 @@ function sameDropTarget(a, b) {
   return a.targetId === b.targetId
 }
 
+/** 本次指针按下是否来自卡片复选框等控件：从控件上按下时不启动卡片拖拽，避免勾选与拖拽冲突。 */
+function handleMouseDownCapture(event) {
+  const target = event.target instanceof Element ? event.target : null
+  dragBlockedByControl = !!target?.closest('.card-select-wrap')
+}
+
 function handleDragStart(event) {
+  if (dragBlockedByControl) {
+    dragBlockedByControl = false
+    event.preventDefault()
+    return
+  }
   const startTarget = elementFromTarget(event)
 
   // 左侧文件夹树：拖拽同级文件夹调整顺序（不改变父级）。
@@ -1194,6 +1545,7 @@ async function reorderTreeFolder(dragged, target) {
     if (data?.nodes) nodes.value = normalizeNodes(data)
     else await reloadSilently()
     ensureSelectionValid()
+    pruneSelectionToVisible()
     ElMessage.success('已调整文件夹顺序')
   } catch (error) {
     showError(error, '调整顺序失败，请稍后再试。')
@@ -1260,6 +1612,7 @@ function cardClass(node) {
   return {
     'is-folder': isFolder,
     'is-link': !isFolder,
+    'is-selected': selectedIds.value.has(node.id),
     'is-draggable': canDragAll.value,
     'is-dragging': dragNodeId.value === node.id,
     'is-busy': busy,
@@ -1303,6 +1656,7 @@ function cardLocationLabel(node) {
   <div
     class="bookmarks"
     :aria-busy="status === 'loading' || busyAll"
+    @mousedown.capture="handleMouseDownCapture"
     @dragstart="handleDragStart"
     @dragenter="handleDragEnterOrOver"
     @dragover="handleDragEnterOrOver"
@@ -1475,6 +1829,35 @@ function cardLocationLabel(node) {
         </button>
       </div>
 
+      <!-- 批量删除部分失败：失败项保留选中，可重试 -->
+      <div v-if="batchError" class="notice notice--error" role="alert">
+        <el-icon class="notice-icon" aria-hidden="true"><WarningFilled /></el-icon>
+        <div class="notice-copy">
+          <strong>批量删除未全部完成</strong>
+          <span>{{ batchError }}</span>
+        </div>
+        <el-button
+          class="notice-action"
+          size="small"
+          :icon="Delete"
+          :loading="batchDeleting"
+          :disabled="busyAll || selectedCount === 0"
+          @click="requestBatchDelete"
+        >
+          重试失败项
+        </el-button>
+        <button
+          type="button"
+          class="icon-button notice-close"
+          aria-label="关闭批量删除失败提示"
+          title="关闭"
+          :disabled="batchDeleting"
+          @click="dismissBatchError"
+        >
+          <el-icon><Close /></el-icon>
+        </button>
+      </div>
+
       <div class="layout">
         <!-- 左侧：云端文件夹树 -->
         <aside class="side-panel" aria-label="云端文件夹">
@@ -1498,6 +1881,7 @@ function cardLocationLabel(node) {
                     }"
                     :aria-current="selectedId === null ? 'true' : undefined"
                     :data-drop-folder="ROOT_KEY"
+                    :disabled="batchDeleting"
                     @click="selectFolder(null)"
                   >
                     <el-icon class="tree-icon" aria-hidden="true"><Collection /></el-icon>
@@ -1521,6 +1905,7 @@ function cardLocationLabel(node) {
                     :data-drop-folder="folder.id"
                     :data-tree-folder-id="folder.id"
                     :draggable="canDragTree"
+                    :disabled="batchDeleting"
                     :title="nodeTitle(folder)"
                     @click="selectFolder(folder.id)"
                   >
@@ -1555,6 +1940,7 @@ function cardLocationLabel(node) {
                     v-if="currentAncestors.length"
                     type="button"
                     class="crumb-link"
+                    :disabled="batchDeleting"
                     @click="selectFolder(null)"
                   >
                     全部书签
@@ -1566,6 +1952,7 @@ function cardLocationLabel(node) {
                       v-if="index < currentAncestors.length - 1"
                       type="button"
                       class="crumb-link"
+                      :disabled="batchDeleting"
                       :title="nodeTitle(folder)"
                       @click="selectFolder(folder.id)"
                     >
@@ -1598,6 +1985,7 @@ function cardLocationLabel(node) {
                 :prefix-icon="Search"
                 placeholder="搜索全部云端书签（标题或网址）"
                 clearable
+                :disabled="batchDeleting"
                 aria-label="搜索全部云端书签"
               />
               <div class="toolbar-actions">
@@ -1623,11 +2011,62 @@ function cardLocationLabel(node) {
               </div>
             </div>
 
+            <!-- 批量操作条：与上方操作按钮组同区，选中数 > 0 时高亮 -->
+            <div
+              v-if="visibleNodes.length > 0 || selectedCount > 0"
+              class="batch-bar"
+              :class="{ 'is-active': selectedCount > 0 }"
+              role="group"
+              aria-label="批量操作"
+            >
+              <el-checkbox
+                class="batch-select-all"
+                :model-value="allVisibleSelected"
+                :indeterminate="someVisibleSelected"
+                :disabled="busyAll || visibleNodes.length === 0"
+                @change="toggleSelectAllVisible"
+              >
+                {{ batchSelectLabel }}
+              </el-checkbox>
+              <span v-if="selectedCount > 0" class="batch-count" role="status">
+                已选 {{ selectedCount }} 项
+              </span>
+              <span v-else class="batch-tip">勾选卡片上的复选框，可批量删除</span>
+              <div class="batch-buttons">
+                <el-button
+                  v-if="selectedCount > 0"
+                  :icon="Close"
+                  :disabled="busyAll"
+                  @click="clearSelection"
+                >
+                  取消选择
+                </el-button>
+                <el-button
+                  type="danger"
+                  plain
+                  :icon="Delete"
+                  :loading="batchDeleting"
+                  :disabled="busyAll || selectedCount === 0"
+                  :title="selectedCount === 0 ? '请先勾选要删除的项目' : '批量删除已选项目'"
+                  @click="requestBatchDelete"
+                >
+                  批量删除{{ selectedCount > 0 ? `（${selectedCount}）` : '' }}
+                </el-button>
+              </div>
+            </div>
+
             <div class="toolbar-meta">
               <span class="meta-main">{{ metaText }}</span>
               <span v-if="hasQuery" class="meta-hint">
                 <el-icon aria-hidden="true"><Close /></el-icon>
-                <button type="button" class="meta-link" @click="clearSearch">清除搜索</button>
+                <button
+                  type="button"
+                  class="meta-link"
+                  :disabled="batchDeleting"
+                  @click="clearSearch"
+                >
+                  清除搜索
+                </button>
               </span>
               <span v-else-if="currentChildren.length > 0" class="meta-hint">
                 <el-icon aria-hidden="true"><Rank /></el-icon>
@@ -1737,6 +2176,22 @@ function cardLocationLabel(node) {
                 @click="openNode(node)"
               >
                 <div class="card-head">
+                  <!-- 复选框独立于卡片点击/拖拽：点击只切换选择，不打开文件夹/链接 -->
+                  <span
+                    class="card-select-wrap"
+                    @click.stop
+                    @mousedown.stop
+                    @dblclick.stop
+                  >
+                    <el-checkbox
+                      class="card-select"
+                      :model-value="isNodeSelected(node.id)"
+                      :disabled="busyAll"
+                      :aria-label="`选择${node.kind === 'folder' ? '文件夹' : '书签'}：${nodeTitle(node)}`"
+                      :title="`选择${node.kind === 'folder' ? '文件夹' : '书签'}`"
+                      @change="(checked) => toggleSelection(node.id, checked)"
+                    />
+                  </span>
                   <span
                     class="card-icon"
                     :class="node.kind === 'folder' ? 'is-folder' : 'is-link'"

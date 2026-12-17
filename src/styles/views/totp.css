@@ -11,6 +11,12 @@
 .totp-card:hover {
   box-shadow: var(--shadow-2);
 }
+.totp-card.is-selected,
+.totp-card.is-selected:hover {
+  box-shadow:
+    0 0 0 1px var(--primary),
+    var(--shadow-2);
+}
 .totp-card.is-busy {
   opacity: 0.72;
 }
@@ -19,6 +25,15 @@
   align-items: flex-start;
   gap: 12px;
   min-width: 0;
+}
+/* 卡片左上角的批量选择复选框：与 40px 头像垂直居中对齐 */
+.totp-head .card-select {
+  flex: 0 0 auto;
+  margin: 4px 0 0 -6px;
+}
+/* 复选框只带 sr-only 文案时，去掉标签的 8px 左内边距，避免多占位 */
+.totp-head .card-select :deep(.el-checkbox__label) {
+  padding-left: 0;
 }
 .totp-avatar {
   display: inline-flex;
@@ -818,6 +833,87 @@
   color: var(--text-2);
   font-weight: 600;
 }
+/* 批量操作条：全选当前列表、已选数量、取消选择与批量删除 */
+.batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-1);
+  transition: background-color 0.15s ease;
+}
+.batch-bar.is-active {
+  background: var(--primary-weak);
+}
+.batch-bar-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+.batch-bar-info :deep(.el-checkbox) {
+  height: 28px;
+  margin-right: 0;
+}
+.batch-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.batch-count strong {
+  color: var(--primary);
+  font-weight: 600;
+}
+.batch-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.batch-bar-actions .el-button {
+  margin-left: 0;
+}
+.batch-bar-actions .el-button + .el-button {
+  margin-left: 0;
+}
+/* 批量删除按钮：用主题危险色 token 覆盖 Element Plus 默认 plain 危险色，暗色主题下对比度更稳 */
+.batch-bar-actions .batch-delete {
+  --el-button-text-color: var(--danger-text);
+  --el-button-bg-color: var(--danger-weak);
+  --el-button-border-color: transparent;
+  --el-button-hover-text-color: var(--danger-text);
+  --el-button-hover-bg-color: var(--danger-weak);
+  --el-button-hover-border-color: transparent;
+  --el-button-active-text-color: var(--danger-text);
+  --el-button-active-bg-color: var(--danger-weak);
+  --el-button-active-border-color: transparent;
+}
+.batch-bar-actions .batch-delete.is-disabled,
+.batch-bar-actions .batch-delete.is-disabled:hover,
+.batch-bar-actions .batch-delete.is-disabled:focus,
+.batch-bar-actions .batch-delete.is-disabled:active {
+  border-color: var(--border-strong);
+  background-color: var(--bg-subtle);
+  color: var(--text-3);
+}
+/* 批量删除进行中（loading 且 disabled）：保留危险色底，同时显示 loading 图标 */
+.batch-bar-actions .batch-delete.is-loading {
+  border-color: transparent;
+  background-color: var(--danger-weak);
+  color: var(--danger-text);
+  opacity: 0.85;
+}
 .is-spinning {
   animation: totp-spin-f0c7920f 0.8s linear infinite;
 }
@@ -1040,6 +1136,18 @@
   }
   .page-actions .el-button {
     flex: 1 1 auto;
+  }
+  .batch-bar {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .batch-bar-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .batch-bar-actions .el-button {
+    flex: 1 1 auto;
+    min-width: 0;
   }
   .totp-grid {
     grid-template-columns: minmax(0, 1fr);

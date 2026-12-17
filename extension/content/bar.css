@@ -34,6 +34,8 @@
 }
 
 .bar {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -46,6 +48,15 @@
   font-size: 12px;
   pointer-events: auto;
   backdrop-filter: blur(12px);
+}
+
+/* 下拉/面板打开时铺在页面上的透明遮罩：点击网页空白处由它负责收起菜单 */
+.bar-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background: transparent;
+  pointer-events: auto;
 }
 
 .bar-brand {
@@ -63,6 +74,15 @@
   white-space: nowrap;
 }
 
+.bar-items-wrap {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+  height: 100%;
+}
+
 .bar-items {
   display: flex;
   align-items: center;
@@ -72,11 +92,38 @@
   height: 100%;
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior-x: contain;
   white-space: nowrap;
   scrollbar-width: none;
 }
 
 .bar-items::-webkit-scrollbar {
+  display: none;
+}
+
+/* 书签太多放不下时出现的左右滚动按钮 */
+.bar-scroll {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bar-bg);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.bar-scroll:hover {
+  background: var(--bar-item-hover);
+  color: var(--text-1);
+}
+
+.bar-scroll[hidden] {
   display: none;
 }
 
@@ -194,6 +241,7 @@
   position: fixed;
   top: 0;
   right: 6px;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -220,10 +268,12 @@
   position: fixed;
   top: 38px;
   left: 8px;
+  z-index: 3;
   width: 340px;
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 48px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -236,11 +286,15 @@
 }
 
 .dropdown-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 3px 3px 8px;
   border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
 }
 
 .dropdown-titles {
@@ -386,12 +440,14 @@
   position: fixed;
   top: 40px;
   right: 12px;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   width: 430px;
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 52px);
   overflow: hidden;
+  overscroll-behavior: contain;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--bg-card);
@@ -531,6 +587,7 @@
   min-height: 0;
   padding: 8px 12px 12px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .panel-note {

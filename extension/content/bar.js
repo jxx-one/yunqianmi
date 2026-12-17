@@ -81,6 +81,7 @@
     'chevron-down': [['polyline', { points: '6 9 12 15 18 9' }]],
     'chevron-up': [['polyline', { points: '6 15 12 9 18 15' }]],
     'chevron-right': [['polyline', { points: '9 6 15 12 9 18' }]],
+    'chevron-left': [['polyline', { points: '15 6 9 12 15 18' }]],
     'arrow-left': [
       ['path', { d: 'M19 12H5' }],
       ['path', { d: 'M11 6l-6 6 6 6' }],
@@ -256,6 +257,8 @@
     bar: null,
     dropdown: null,
     panel: null,
+    backdrop: null,
+    barScroller: null,
     dataSignature: '',
     styleText: null,
     stylePromise: null,
@@ -311,6 +314,34 @@
     state.bar = null
     state.dropdown = null
     state.panel = null
+    state.backdrop = null
+    state.barScroller = null
+  }
+
+  function removeBackdrop() {
+    if (state.backdrop) state.backdrop.remove()
+    state.backdrop = null
+  }
+
+  function removeBackdropIfIdle() {
+    if (!state.dropdown && !state.panel) removeBackdrop()
+  }
+
+  /**
+   * 下拉/面板打开时在页面上铺一层透明遮罩（位于书签栏与面板之下）：
+   * 点击网页任何空白处都由遮罩自身的事件收起菜单，不依赖网页不会拦截事件。
+   */
+  function ensureBackdrop() {
+    if (!state.layer || state.backdrop) return
+    const backdrop = h('div', {
+      className: 'bar-backdrop',
+      attrs: { 'aria-hidden': 'true' },
+    })
+    const dismiss = () => closeTransient({ restoreFocus: false })
+    backdrop.addEventListener('pointerdown', dismiss)
+    backdrop.addEventListener('click', dismiss)
+    state.layer.prepend(backdrop)
+    state.backdrop = backdrop
   }
 
   function closeDropdown({ restoreFocus = false } = {}) {
@@ -322,6 +353,7 @@
       dropdown.triggerEl.removeAttribute('aria-controls')
     }
     state.dropdown = null
+    removeBackdropIfIdle()
     if (restoreFocus && dropdown.triggerEl && dropdown.triggerEl.isConnected) {
       dropdown.triggerEl.focus({ preventScroll: true })
     }
@@ -336,6 +368,7 @@
       panel.triggerEl.removeAttribute('aria-controls')
     }
     state.panel = null
+    removeBackdropIfIdle()
     if (restoreFocus && panel.triggerEl && panel.triggerEl.isConnected) {
       panel.triggerEl.focus({ preventScroll: true })
     }
@@ -958,6 +991,7 @@
       resultsEl: null,
     }
     triggerEl.setAttribute('aria-expanded', 'true')
+    ensureBackdrop()
     renderPanel({ focus: true })
   }
 
@@ -1162,6 +1196,7 @@
       el: null,
     }
     triggerEl.setAttribute('aria-expanded', 'true')
+    ensureBackdrop()
     renderDropdown({ focus: true })
   }
 
@@ -1205,11 +1240,98 @@
     state.bar = null
   }
 
+  /**
+   * 顶部书签条横向溢出支持：左右滚动按钮 + 滚轮横向滚动 + 键盘聚焦自动滚入视野。
+   * 云端顶层节点很多时不再被直接截断，后面的书签也能滚动查看。
+   */
+  function setupBarScroller(items) {
+    const wrap = h('div', { className: 'bar-items-wrap' })
+    const leftButton = h(
+      'button',
+      {
+        className: 'bar-scroll bar-scroll-left',
+        attrs: { type: 'button', 'aria-label': '向左滚动书签', title: '向左滚动书签' },
+      },
+      svgIcon('chevron-left', 14),
+    )
+    const rightButton = h(
+      'button',
+      {
+        className: 'bar-scroll bar-scroll-right',
+        attrs: { type: 'button', 'aria-label': '向右滚动书签', title: '向右滚动书签' },
+      },
+      svgIcon('chevron-right', 14),
+    )
+    leftButton.hidden = true
+    rightButton.hidden = true
+    wrap.append(leftButton, items, rightButton)
+
+    let frame = 0
+    const update = () => {
+      if (frame) return
+      frame = window.requestAnimationFrame(() => {
+        frame = 0
+        if (!items.isConnected) return
+        const max = Math.max(0, items.scrollWidth - items.clientWidth)
+        const canLeft = items.scrollLeft > 1
+        const canRight = max > 1 && items.scrollLeft < max - 1
+        leftButton.hidden = !canLeft
+        rightButton.hidden = !canRight
+        wrap.classList.toggle('is-overflow', max > 1)
+      })
+    }
+
+    const scrollByPage = (direction) => {
+      const amount = Math.max(120, Math.round(items.clientWidth * 0.72)) * direction
+      if (typeof items.scrollBy === 'function') {
+        items.scrollBy({ left: amount, behavior: 'smooth' })
+      } else {
+        items.scrollLeft += amount
+      }
+      update()
+    }
+    leftButton.addEventListener('click', () => scrollByPage(-1))
+    rightButton.addEventListener('click', () => scrollByPage(1))
+    items.addEventListener('scroll', update, { passive: true })
+
+    // 鼠标滚轮默认只纵向滚动页面：在书签条上转换为横向滚动，滚到边缘时把滚轮还给页面。
+    items.addEventListener(
+      'wheel',
+      (event) => {
+        const max = items.scrollWidth - items.clientWidth
+        if (max <= 1) return
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? items.clientWidth : 1
+        const raw = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+        const delta = raw * unit
+        if (delta === 0) return
+        const next = Math.max(0, Math.min(max, items.scrollLeft + delta))
+        if (next === items.scrollLeft) return
+        event.preventDefault()
+        items.scrollLeft = next
+      },
+      { passive: false },
+    )
+
+    items.addEventListener('focusin', (event) => {
+      const target = event.target
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        update()
+      }
+    })
+
+    state.barScroller = { items, wrap, update }
+    update()
+    window.setTimeout(update, 120)
+    return wrap
+  }
+
   function renderBar() {
     if (!state.layer) return
     closeTransient({ restoreFocus: false })
     state.layer.replaceChildren()
     state.bar = null
+    state.barScroller = null
 
     const bar = h('div', {
       className: 'bar',
@@ -1341,7 +1463,7 @@
     )
     actions.append(collapseButton)
 
-    bar.append(brand, items, actions)
+    bar.append(brand, setupBarScroller(items), actions)
     state.layer.append(bar)
     state.bar = bar
   }
@@ -1458,11 +1580,13 @@
     return state.loadingPromise
   }
 
-  function onDocumentPointerDown(event) {
-    if (!state.host) return
+  function handleOutsidePointer(event) {
+    if (!state.host || (!state.dropdown && !state.panel)) return
+    // 监听挂在 window 捕获阶段，避免部分网站先在 document 捕获阶段 stopImmediatePropagation 导致收不到事件。
     const path = typeof event.composedPath === 'function' ? event.composedPath() : []
     if (path.includes(state.host)) return
-    if (state.dropdown || state.panel) closeTransient({ restoreFocus: false })
+    if (event.target === state.host) return
+    closeTransient({ restoreFocus: false })
   }
 
   function onKeyDown(event) {
@@ -1475,6 +1599,7 @@
   }
 
   function onViewportChange(event) {
+    if (state.barScroller) state.barScroller.update()
     if (!state.host) return
     const path =
       event && typeof event.composedPath === 'function' ? event.composedPath() : []
@@ -1530,7 +1655,9 @@
     if (state.timer !== null) window.clearInterval(state.timer)
     state.timer = null
     removeUI()
-    document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+    window.removeEventListener('pointerdown', handleOutsidePointer, true)
+    window.removeEventListener('mousedown', handleOutsidePointer, true)
+    window.removeEventListener('click', handleOutsidePointer, true)
     document.removeEventListener('keydown', onKeyDown, true)
     document.removeEventListener('scroll', onViewportChange, true)
     window.removeEventListener('resize', onViewportChange)
@@ -1551,7 +1678,9 @@
       state.collapsed = false
     }
 
-    document.addEventListener('pointerdown', onDocumentPointerDown, true)
+    window.addEventListener('pointerdown', handleOutsidePointer, true)
+    window.addEventListener('mousedown', handleOutsidePointer, true)
+    window.addEventListener('click', handleOutsidePointer, true)
     document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('scroll', onViewportChange, true)
     window.addEventListener('resize', onViewportChange)

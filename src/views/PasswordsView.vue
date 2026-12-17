@@ -72,6 +72,17 @@ const nowTick = ref(Date.now())
 const busyId = ref('')
 const busyAction = ref('')
 
+/** 批量删除并发上限：同时最多发出 4 个删除请求，避免瞬时压力过大 */
+const BATCH_DELETE_CONCURRENCY = 4
+
+/** 批量选择：选中的记录 id 集合（只保留当前列表/搜索过滤后仍存在的项） */
+const selectedIds = ref(new Set())
+/** 批量删除进行中（含全部请求结束后的列表刷新阶段） */
+const batchDeleting = ref(false)
+/** 批量删除进度：目标总数与已完成（成功 + 失败）数，仅用于进度提示 */
+const batchTotal = ref(0)
+const batchDone = ref(0)
+
 /** 导入 Chrome 导出密码 CSV（两步：先预览确认，用户确认后才写入） */
 const IMPORT_MAX_FILE_BYTES = 5 * 1024 * 1024
 const importInputRef = ref(null)
@@ -133,7 +144,21 @@ const revealRemaining = computed(() =>
     : 0,
 )
 
-const isBusy = computed(() => busyId.value !== '')
+const isBusy = computed(() => busyId.value !== '' || batchDeleting.value)
+
+/* ----------------------------- 批量选择派生状态 ----------------------------- */
+
+/** 当前列表中可被选中的 id（与搜索过滤结果一致） */
+const selectableIds = computed(() => filteredItems.value.map((item) => item.id))
+const selectedCount = computed(() => selectedIds.value.size)
+const allSelected = computed(
+  () =>
+    selectableIds.value.length > 0 &&
+    selectableIds.value.every((id) => selectedIds.value.has(id)),
+)
+const someSelected = computed(() => selectedCount.value > 0 && !allSelected.value)
+/** 加载、刷新、行操作或批量删除进行中时，不允许改动选择 */
+const selectionLocked = computed(() => isLoading.value || refreshing.value || isBusy.value)
 
 const totpLabelMap = computed(() => {
   const map = new Map()
@@ -176,6 +201,26 @@ const saving = ref(false)
 const serverError = ref('')
 
 const isEdit = computed(() => dialogMode.value === 'edit')
+
+/** 批量操作阶段：deleting（正在逐个删除）→ refreshing（请求结束，刷新列表） */
+const batchPhase = computed(() => {
+  if (!batchDeleting.value) return ''
+  return batchDone.value < batchTotal.value ? 'deleting' : 'refreshing'
+})
+const batchButtonText = computed(() => {
+  if (batchPhase.value === 'deleting') return '正在删除…'
+  if (batchPhase.value === 'refreshing') return '正在刷新…'
+  return selectedCount.value > 0 ? `批量删除（${selectedCount.value}）` : '批量删除'
+})
+const batchDeleteDisabled = computed(
+  () =>
+    selectedCount.value === 0 ||
+    selectionLocked.value ||
+    saving.value ||
+    importBusy.value ||
+    previewVisible.value ||
+    dialogVisible.value,
+)
 
 const formRef = ref(null)
 const passwordInputKey = ref(0)
@@ -373,18 +418,59 @@ async function loadPasswords({ silent = false } = {}) {
 }
 
 function handleRefresh() {
-  if (isLoading.value || refreshing.value) return
+  if (isLoading.value || refreshing.value || batchDeleting.value) return
   loadPasswords({ silent: status.value === 'success' })
 }
 
 function retryLoad() {
-  if (isLoading.value || refreshing.value) return
+  if (isLoading.value || refreshing.value || batchDeleting.value) return
   loadPasswords()
 }
 
 function clearSearch() {
   search.value = ''
 }
+
+/* ----------------------------- 批量选择 ----------------------------- */
+
+function isSelected(id) {
+  return selectedIds.value.has(id)
+}
+
+function commitSelection(next) {
+  selectedIds.value = next
+}
+
+function toggleSelect(id, checked) {
+  if (selectionLocked.value) return
+  const next = new Set(selectedIds.value)
+  if (checked) next.add(id)
+  else next.delete(id)
+  commitSelection(next)
+}
+
+/** 全选当前列表（搜索过滤后的可见记录）/ 取消全选 */
+function toggleSelectAll(checked) {
+  if (selectionLocked.value) return
+  commitSelection(checked ? new Set(selectableIds.value) : new Set())
+}
+
+function clearSelection() {
+  if (selectedIds.value.size > 0) commitSelection(new Set())
+}
+
+/** 列表刷新或搜索条件变化后，移除已不在当前列表中的选中项，保证「已选 N 项」与实际一致。 */
+function pruneSelection() {
+  if (selectedIds.value.size === 0) return
+  const visible = new Set(selectableIds.value)
+  const next = new Set()
+  for (const id of selectedIds.value) {
+    if (visible.has(id)) next.add(id)
+  }
+  if (next.size !== selectedIds.value.size) commitSelection(next)
+}
+
+watch(selectableIds, pruneSelection)
 
 /* ----------------------------- 显示/隐藏密码（15 秒） ----------------------------- */
 
@@ -415,7 +501,7 @@ function startReveal(item, password) {
 }
 
 async function toggleReveal(item) {
-  if (busyId.value) return
+  if (busyId.value || batchDeleting.value) return
   if (revealedId.value === item.id) {
     clearReveal()
     return
@@ -447,7 +533,7 @@ function clearBusy() {
 /* ----------------------------- 复制 ----------------------------- */
 
 async function copyUsername(item) {
-  if (busyId.value) return
+  if (busyId.value || batchDeleting.value) return
   busyId.value = item.id
   busyAction.value = 'copy-username'
   try {
@@ -463,7 +549,7 @@ async function copyUsername(item) {
 }
 
 async function copyPassword(item) {
-  if (busyId.value) return
+  if (busyId.value || batchDeleting.value) return
   busyId.value = item.id
   busyAction.value = 'copy-password'
   try {
@@ -516,7 +602,7 @@ async function handleImportFile(event) {
   const file = input?.files?.[0] || null
   if (input) input.value = ''
 
-  if (!file || importBusy.value || previewVisible.value) return
+  if (!file || importBusy.value || previewVisible.value || batchDeleting.value) return
   importError.value = ''
   importErrorTitle.value = 'Chrome 密码导入失败'
   importResult.value = null
@@ -623,7 +709,7 @@ async function confirmImport() {
 /* ----------------------------- 新建 / 编辑 ----------------------------- */
 
 function openCreate() {
-  if (busyId.value || saving.value) return
+  if (busyId.value || saving.value || batchDeleting.value) return
   ensureTotpOptions()
   editingItem.value = null
   editingNotes.value = ''
@@ -633,7 +719,7 @@ function openCreate() {
 }
 
 async function openEdit(item) {
-  if (busyId.value) return
+  if (busyId.value || batchDeleting.value) return
   busyId.value = item.id
   busyAction.value = 'edit'
   ensureTotpOptions()
@@ -758,7 +844,7 @@ function resetDialogFields() {
 /* ----------------------------- 删除 ----------------------------- */
 
 async function confirmDelete(item) {
-  if (busyId.value) return
+  if (busyId.value || batchDeleting.value) return
   try {
     await ElMessageBox.confirm(
       `删除后，站点「${item.site}」的密码与备注将无法恢复；已关联的 2FA 条目本身不会被删除。`,
@@ -786,6 +872,111 @@ async function confirmDelete(item) {
     ElMessage.error(error?.message || '删除失败，请稍后重试')
   } finally {
     clearBusy()
+  }
+}
+
+/* ----------------------------- 批量删除 ----------------------------- */
+
+/**
+ * 以并发上限执行批量删除：返回成功条数、失败明细与是否遇到 401。
+ * 单条失败不会中断其余条目；遇到 401 会立即停止继续发起新请求。
+ */
+async function runBatchDelete(targets) {
+  let nextIndex = 0
+  let deleted = 0
+  let unauthorized = false
+  const failed = []
+  const workerCount = Math.min(BATCH_DELETE_CONCURRENCY, targets.length)
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (!unauthorized) {
+      const index = nextIndex
+      nextIndex += 1
+      if (index >= targets.length) return
+      const item = targets[index]
+      try {
+        await deletePassword(item.id)
+        if (!alive) return
+        deleted += 1
+        if (revealedId.value === item.id) clearReveal()
+      } catch (error) {
+        if (!alive) return
+        if (error?.status === 401) {
+          if (!unauthorized) {
+            unauthorized = true
+            handleUnauthorized(error)
+          }
+          return
+        }
+        failed.push({ item, message: error?.message || '' })
+      } finally {
+        if (alive) batchDone.value += 1
+      }
+    }
+  })
+  await Promise.all(workers)
+  return { deleted, failed, unauthorized }
+}
+
+/** 批量删除部分/全部失败时的中文提示：包含成功数、失败数与失败条目名称。 */
+function batchFailureMessage(deleted, failed) {
+  const names = failed
+    .slice(0, 3)
+    .map(({ item }) => `「${item.site || '未命名站点'}」`)
+    .join('、')
+  const more = failed.length > 3 ? ' 等' : ''
+  const reason = failed[0]?.message ? `失败原因：${failed[0].message}。` : ''
+  if (deleted > 0) {
+    return `批量删除完成：成功 ${deleted} 条，失败 ${failed.length} 条（${names}${more}）。${reason}失败的条目仍保留在列表中，可重新选择后重试。`
+  }
+  return `批量删除失败：${failed.length} 条均未删除（${names}${more}）。${reason}请稍后重试。`
+}
+
+async function confirmBatchDelete() {
+  if (batchDeleting.value || selectionLocked.value) return
+  const targets = filteredItems.value.filter((item) => selectedIds.value.has(item.id))
+  const count = targets.length
+  if (count === 0) {
+    ElMessage.info('请先勾选要删除的密码')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `将删除已选中的 ${count} 条密码。删除后站点密码与备注将无法恢复；已关联的 2FA 条目本身不会被删除。`,
+      `批量删除 ${count} 条密码`,
+      {
+        confirmButtonText: `删除 ${count} 条`,
+        cancelButtonText: '取消',
+        type: 'warning',
+        confirmButtonClass: 'el-button--danger',
+      },
+    )
+  } catch {
+    return
+  }
+
+  batchDeleting.value = true
+  batchTotal.value = count
+  batchDone.value = 0
+  try {
+    const result = await runBatchDelete(targets)
+    if (!alive || result.unauthorized) return
+    // 全部请求结束后统一清空选择并刷新列表：成功项消失，失败项以服务端最新列表为准。
+    clearSelection()
+    await loadPasswords({ silent: status.value === 'success' })
+    if (!alive) return
+    if (result.failed.length === 0) {
+      ElMessage.success({ message: `已批量删除 ${result.deleted} 条密码`, duration: 2000 })
+      return
+    }
+    ElMessage.error({
+      message: batchFailureMessage(result.deleted, result.failed),
+      duration: 8000,
+      showClose: true,
+    })
+  } finally {
+    batchDeleting.value = false
+    batchTotal.value = 0
+    batchDone.value = 0
   }
 }
 
@@ -829,7 +1020,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="passwords-view" :aria-busy="isLoading || refreshing || importBusy">
+  <div class="passwords-view" :aria-busy="isLoading || refreshing || importBusy || batchDeleting">
     <header class="page-head">
       <div class="page-heading">
         <h1>密码管理</h1>
@@ -853,7 +1044,7 @@ onBeforeUnmount(() => {
             type="button"
             class="icon-button"
             aria-label="刷新密码列表"
-            :disabled="isLoading || refreshing"
+            :disabled="isLoading || refreshing || batchDeleting"
             @click="handleRefresh"
           >
             <el-icon :class="{ 'is-spinning': refreshing }" aria-hidden="true">
@@ -873,7 +1064,7 @@ onBeforeUnmount(() => {
         <el-button
           type="primary"
           :icon="Plus"
-          :disabled="saving || importBusy || previewVisible"
+          :disabled="saving || importBusy || previewVisible || batchDeleting"
           @click="openCreate"
         >
           新建密码
@@ -890,6 +1081,54 @@ onBeforeUnmount(() => {
       aria-hidden="true"
       @change="handleImportFile"
     />
+
+    <div
+      v-if="status === 'success' && filteredItems.length > 0"
+      class="batch-bar"
+      :class="{ 'is-active': selectedCount > 0 }"
+      role="group"
+      aria-label="批量操作"
+    >
+      <div class="batch-bar-info">
+        <el-checkbox
+          :model-value="allSelected"
+          :indeterminate="someSelected"
+          :disabled="selectionLocked"
+          @change="toggleSelectAll"
+        >
+          全选当前列表
+        </el-checkbox>
+        <span class="batch-count" role="status" aria-live="polite">
+          <template v-if="batchPhase === 'deleting'">
+            正在删除 <strong class="num">{{ batchDone }}</strong
+            >/<strong class="num">{{ batchTotal }}</strong>…
+          </template>
+          <template v-else-if="batchPhase === 'refreshing'">正在刷新列表…</template>
+          <template v-else>
+            已选 <strong class="num">{{ selectedCount }}</strong> 项
+          </template>
+        </span>
+        <span v-if="!batchDeleting && hasQuery" class="batch-hint">
+          当前筛选出 <strong class="num">{{ filteredItems.length }}</strong> 条
+        </span>
+      </div>
+      <div class="batch-bar-actions">
+        <el-button text :disabled="selectionLocked || selectedCount === 0" @click="clearSelection">
+          取消选择
+        </el-button>
+        <el-button
+          class="batch-delete"
+          type="danger"
+          plain
+          :icon="Delete"
+          :loading="batchPhase === 'deleting'"
+          :disabled="batchDeleteDisabled"
+          @click="confirmBatchDelete"
+        >
+          {{ batchButtonText }}
+        </el-button>
+      </div>
+    </div>
 
     <div
       v-if="importResult"
@@ -979,6 +1218,7 @@ onBeforeUnmount(() => {
       <div v-if="isLoading" class="pw-skeleton" role="status" aria-live="polite">
         <span class="sr-only">正在加载密码列表</span>
         <div v-for="n in 5" :key="`sk-${n}`" class="sk-row" aria-hidden="true">
+          <span class="sk sk-check"></span>
           <span class="sk sk-avatar"></span>
           <span class="sk-cell sk-cell--wide">
             <span class="sk sk-line"></span>
@@ -993,7 +1233,7 @@ onBeforeUnmount(() => {
 
       <table v-else class="pw-table" aria-label="已保存的密码">
         <caption class="sr-only">
-          密码列表：站点、账号、密码（默认隐藏）、关联 2FA、更新时间、最近登录成功时间与操作。
+          密码列表：选择、站点、账号、密码（默认隐藏）、关联 2FA、更新时间、最近登录成功时间与操作。
         </caption>
         <colgroup>
           <col />
@@ -1005,7 +1245,20 @@ onBeforeUnmount(() => {
         </colgroup>
         <thead>
           <tr>
-            <th scope="col">站点</th>
+            <th scope="col" class="th-site">
+              <span class="th-site-inner">
+                <el-checkbox
+                  class="head-select"
+                  :model-value="allSelected"
+                  :indeterminate="someSelected"
+                  :disabled="selectionLocked"
+                  @change="toggleSelectAll"
+                >
+                  <span class="sr-only">全选当前列表</span>
+                </el-checkbox>
+                <span>站点</span>
+              </span>
+            </th>
             <th scope="col">账号</th>
             <th scope="col">密码</th>
             <th scope="col">关联 2FA</th>
@@ -1014,9 +1267,22 @@ onBeforeUnmount(() => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="item in filteredItems" :key="item.id" class="pw-row">
+          <tr
+            v-for="item in filteredItems"
+            :key="item.id"
+            class="pw-row"
+            :class="{ 'is-selected': isSelected(item.id) }"
+          >
             <td class="cell-site" data-label="站点">
               <div class="site-cell">
+                <el-checkbox
+                  class="row-select"
+                  :model-value="isSelected(item.id)"
+                  :disabled="selectionLocked"
+                  @change="(checked) => toggleSelect(item.id, checked)"
+                >
+                  <span class="sr-only">选择 {{ item.site }}</span>
+                </el-checkbox>
                 <span class="site-avatar" aria-hidden="true">{{ siteInitial(item.site) }}</span>
                 <div class="site-text">
                   <strong :title="item.site">{{ item.site }}</strong>

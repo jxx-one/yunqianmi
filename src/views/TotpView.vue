@@ -57,6 +57,9 @@ const REFRESH_THROTTLE = 4000
 const RING_RADIUS = 20
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
 
+/** 批量删除并发上限：同时最多发出 4 个删除请求，避免瞬时压力过大 */
+const BATCH_DELETE_CONCURRENCY = 4
+
 /** 摄像头扫码抽帧间隔（毫秒）。 */
 const CAMERA_SCAN_INTERVAL = 250
 
@@ -100,6 +103,14 @@ const dialogItem = ref(null)
 const saving = ref(false)
 const saveError = ref('')
 const deletingId = ref('')
+
+/** 批量选择：选中的条目 id 集合（只保留当前列表仍存在的项） */
+const selectedIds = ref(new Set())
+/** 批量删除进行中（含全部请求结束后的列表刷新阶段） */
+const batchDeleting = ref(false)
+/** 批量删除进度：目标总数与已完成（成功 + 失败）数，仅用于进度提示 */
+const batchTotal = ref(0)
+const batchDone = ref(0)
 
 let alive = true
 let requestSeq = 0
@@ -164,6 +175,35 @@ const cards = computed(() =>
       busy: deletingId.value === entry.id,
     }
   }),
+)
+
+/* ----------------------------- 批量选择派生状态 ----------------------------- */
+
+/** 当前列表中可被选中的 id（2FA 页无搜索/过滤，即全部条目） */
+const cardIds = computed(() => cards.value.map((card) => card.id))
+/** 仅用于监听条目集合变化（cards 每秒都会重算，用 id 串避免每秒触发） */
+const cardIdKey = computed(() => cardIds.value.join('\u0001'))
+const selectedCount = computed(() => selectedIds.value.size)
+const allSelected = computed(
+  () => cardIds.value.length > 0 && cardIds.value.every((id) => selectedIds.value.has(id)),
+)
+const someSelected = computed(() => selectedCount.value > 0 && !allSelected.value)
+/** 加载、保存、单条删除或批量删除进行中时，不允许改动选择 */
+const selectionLocked = computed(
+  () => isLoading.value || saving.value || deletingId.value !== '' || batchDeleting.value,
+)
+/** 批量操作阶段：deleting（正在逐个删除）→ refreshing（请求结束，刷新列表） */
+const batchPhase = computed(() => {
+  if (!batchDeleting.value) return ''
+  return batchDone.value < batchTotal.value ? 'deleting' : 'refreshing'
+})
+const batchButtonText = computed(() => {
+  if (batchPhase.value === 'deleting') return '正在删除…'
+  if (batchPhase.value === 'refreshing') return '正在刷新…'
+  return selectedCount.value > 0 ? `批量删除（${selectedCount.value}）` : '批量删除'
+})
+const batchDeleteDisabled = computed(
+  () => selectedCount.value === 0 || selectionLocked.value || dialogVisible.value,
 )
 
 /* ----------------------------- 401 与数据合并 ----------------------------- */
@@ -277,7 +317,7 @@ function stopTimer() {
 /** 每秒刷新本机时钟；最早的一条到期后重新拉取验证码。 */
 function tick() {
   clockMs.value = Date.now()
-  if (status.value !== 'success' || refreshing.value) return
+  if (status.value !== 'success' || refreshing.value || batchDeleting.value) return
   const deadline = nextDeadline.value
   if (deadline === null) return
   if (Math.floor(clockMs.value / 1000) + skewMs.value < deadline) return
@@ -294,7 +334,7 @@ function startTimer() {
 
 /** 只重新拉取验证码（不重拉列表）；到期自动刷新与手动重试共用。 */
 async function refreshCodes() {
-  if (refreshing.value || status.value !== 'success') return
+  if (refreshing.value || status.value !== 'success' || batchDeleting.value) return
   const seq = requestSeq
   refreshing.value = true
   const startedAt = Date.now()
@@ -343,17 +383,17 @@ async function loadAll() {
 }
 
 function onManualRefresh() {
-  if (isLoading.value || refreshing.value) return
+  if (isLoading.value || refreshing.value || batchDeleting.value) return
   loadAll()
 }
 
 function onRetryLoad() {
-  if (isLoading.value) return
+  if (isLoading.value || batchDeleting.value) return
   loadAll()
 }
 
 function onRetryCodes() {
-  if (refreshing.value) return
+  if (refreshing.value || batchDeleting.value) return
   refreshCodes()
 }
 
@@ -1168,7 +1208,7 @@ function buildPayload() {
 }
 
 function openCreate() {
-  if (saving.value || deletingId.value) return
+  if (saving.value || deletingId.value || batchDeleting.value) return
   dialogItem.value = null
   dialogMode.value = 'create'
   saveError.value = ''
@@ -1176,7 +1216,7 @@ function openCreate() {
 }
 
 function openEdit(entry) {
-  if (saving.value || deletingId.value) return
+  if (saving.value || deletingId.value || batchDeleting.value) return
   dialogItem.value = entry
   dialogMode.value = 'edit'
   saveError.value = ''
@@ -1248,7 +1288,7 @@ async function submitEntry(payload) {
 /* ----------------------------- 删除 ----------------------------- */
 
 async function removeEntry(entry) {
-  if (deletingId.value || saving.value) return
+  if (deletingId.value || saving.value || batchDeleting.value) return
   const issuer = String(entry?.issuer || '').trim()
   const account = String(entry?.account || '').trim()
   const label = issuer && account ? `${issuer} · ${account}` : issuer || account || '这个条目'
@@ -1276,6 +1316,159 @@ async function removeEntry(entry) {
     ElMessage.error(error?.message || '删除失败，请稍后重试')
   } finally {
     deletingId.value = ''
+  }
+}
+
+/* ----------------------------- 批量选择 ----------------------------- */
+
+function isSelected(id) {
+  return selectedIds.value.has(id)
+}
+
+function commitSelection(next) {
+  selectedIds.value = next
+}
+
+function toggleSelect(id, checked) {
+  if (selectionLocked.value) return
+  const next = new Set(selectedIds.value)
+  if (checked) next.add(id)
+  else next.delete(id)
+  commitSelection(next)
+}
+
+/** 全选当前列表 / 取消全选 */
+function toggleSelectAll(checked) {
+  if (selectionLocked.value) return
+  commitSelection(checked ? new Set(cardIds.value) : new Set())
+}
+
+function clearSelection() {
+  if (selectedIds.value.size > 0) commitSelection(new Set())
+}
+
+/** 列表刷新或删除后，移除已不在当前列表中的选中项，保证「已选 N 项」与实际一致。 */
+function pruneSelection() {
+  if (selectedIds.value.size === 0) return
+  const visible = new Set(cardIds.value)
+  const next = new Set()
+  for (const id of selectedIds.value) {
+    if (visible.has(id)) next.add(id)
+  }
+  if (next.size !== selectedIds.value.size) commitSelection(next)
+}
+
+watch(cardIdKey, pruneSelection)
+
+/* ----------------------------- 批量删除 ----------------------------- */
+
+/** 批量失败提示里用的条目显示名（名称 · 账号）。 */
+function entryLabelForBatch(entry) {
+  const issuer = String(entry?.issuer || '').trim()
+  const account = String(entry?.account || '').trim()
+  if (issuer && account) return `${issuer} · ${account}`
+  return issuer || account || '未命名 2FA'
+}
+
+/**
+ * 以并发上限执行批量删除：返回成功条数、失败明细与是否遇到 401。
+ * 单条失败不会中断其余条目；遇到 401 会立即停止继续发起新请求。
+ */
+async function runBatchDelete(targets) {
+  let nextIndex = 0
+  let deleted = 0
+  let unauthorized = false
+  const failed = []
+  const workerCount = Math.min(BATCH_DELETE_CONCURRENCY, targets.length)
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (!unauthorized) {
+      const index = nextIndex
+      nextIndex += 1
+      if (index >= targets.length) return
+      const item = targets[index]
+      try {
+        await deleteTotp(item.id)
+        if (!alive) return
+        deleted += 1
+      } catch (error) {
+        if (!alive) return
+        if (error?.status === 401) {
+          if (!unauthorized) {
+            unauthorized = true
+            handleUnauthorized(error)
+          }
+          return
+        }
+        failed.push({ item, message: error?.message || '' })
+      } finally {
+        if (alive) batchDone.value += 1
+      }
+    }
+  })
+  await Promise.all(workers)
+  return { deleted, failed, unauthorized }
+}
+
+/** 批量删除部分/全部失败时的中文提示：包含成功数、失败数与失败条目名称。 */
+function batchFailureMessage(deleted, failed) {
+  const names = failed
+    .slice(0, 3)
+    .map(({ item }) => `「${entryLabelForBatch(item)}」`)
+    .join('、')
+  const more = failed.length > 3 ? ' 等' : ''
+  const reason = failed[0]?.message ? `失败原因：${failed[0].message}。` : ''
+  if (deleted > 0) {
+    return `批量删除完成：成功 ${deleted} 个，失败 ${failed.length} 个（${names}${more}）。${reason}失败的条目仍保留在列表中，可重新选择后重试。`
+  }
+  return `批量删除失败：${failed.length} 个均未删除（${names}${more}）。${reason}请稍后重试。`
+}
+
+async function confirmBatchDelete() {
+  if (batchDeleting.value || selectionLocked.value) return
+  const targets = cards.value.filter((card) => selectedIds.value.has(card.id))
+  const count = targets.length
+  if (count === 0) {
+    ElMessage.info('请先勾选要删除的 2FA')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `将删除已选中的 ${count} 个 2FA 验证器。删除后无法恢复，已关联的密码会自动解除与这些 2FA 的绑定。`,
+      `批量删除 ${count} 个 2FA`,
+      {
+        confirmButtonText: `删除 ${count} 个`,
+        cancelButtonText: '取消',
+        type: 'warning',
+        confirmButtonClass: 'el-button--danger',
+      },
+    )
+  } catch {
+    return
+  }
+
+  batchDeleting.value = true
+  batchTotal.value = count
+  batchDone.value = 0
+  try {
+    const result = await runBatchDelete(targets)
+    if (!alive || result.unauthorized) return
+    // 全部请求结束后统一清空选择并重新加载：成功项消失，失败项以服务端最新列表为准。
+    clearSelection()
+    await loadAll()
+    if (!alive) return
+    if (result.failed.length === 0) {
+      ElMessage.success({ message: `已批量删除 ${result.deleted} 个 2FA`, duration: 2000 })
+      return
+    }
+    ElMessage.error({
+      message: batchFailureMessage(result.deleted, result.failed),
+      duration: 8000,
+      showClose: true,
+    })
+  } finally {
+    batchDeleting.value = false
+    batchTotal.value = 0
+    batchDone.value = 0
   }
 }
 
@@ -1348,7 +1541,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="totp-view" :aria-busy="isLoading || refreshing">
+  <div class="totp-view" :aria-busy="isLoading || refreshing || batchDeleting">
     <header class="page-head">
       <div class="page-heading">
         <h1>2FA 管理</h1>
@@ -1363,7 +1556,7 @@ onBeforeUnmount(() => {
             type="button"
             class="icon-button"
             aria-label="刷新 2FA 列表"
-            :disabled="isLoading || refreshing"
+            :disabled="isLoading || refreshing || batchDeleting"
             @click="onManualRefresh"
           >
             <el-icon :class="{ 'is-spinning': refreshing }" aria-hidden="true">
@@ -1371,11 +1564,61 @@ onBeforeUnmount(() => {
             </el-icon>
           </button>
         </el-tooltip>
-        <el-button type="primary" :icon="Plus" :disabled="saving" @click="openCreate">
+        <el-button
+          type="primary"
+          :icon="Plus"
+          :disabled="saving || batchDeleting"
+          @click="openCreate"
+        >
           新建 2FA
         </el-button>
       </div>
     </header>
+
+    <div
+      v-if="status === 'success' && cards.length > 0"
+      class="batch-bar"
+      :class="{ 'is-active': selectedCount > 0 }"
+      role="group"
+      aria-label="批量操作"
+    >
+      <div class="batch-bar-info">
+        <el-checkbox
+          :model-value="allSelected"
+          :indeterminate="someSelected"
+          :disabled="selectionLocked"
+          @change="toggleSelectAll"
+        >
+          全选当前列表
+        </el-checkbox>
+        <span class="batch-count" role="status" aria-live="polite">
+          <template v-if="batchPhase === 'deleting'">
+            正在删除 <strong class="num">{{ batchDone }}</strong
+            >/<strong class="num">{{ batchTotal }}</strong>…
+          </template>
+          <template v-else-if="batchPhase === 'refreshing'">正在刷新列表…</template>
+          <template v-else>
+            已选 <strong class="num">{{ selectedCount }}</strong> 项
+          </template>
+        </span>
+      </div>
+      <div class="batch-bar-actions">
+        <el-button text :disabled="selectionLocked || selectedCount === 0" @click="clearSelection">
+          取消选择
+        </el-button>
+        <el-button
+          class="batch-delete"
+          type="danger"
+          plain
+          :icon="Delete"
+          :loading="batchPhase === 'deleting'"
+          :disabled="batchDeleteDisabled"
+          @click="confirmBatchDelete"
+        >
+          {{ batchButtonText }}
+        </el-button>
+      </div>
+    </div>
 
     <div v-if="hasRefreshError" class="state-bar state-bar--warn" role="status">
       <span class="state-bar-icon" aria-hidden="true">
@@ -1453,10 +1696,26 @@ onBeforeUnmount(() => {
           v-for="card in cards"
           :key="card.id"
           class="totp-card"
-          :class="{ 'is-expired': card.expired, 'is-busy': card.busy }"
+          :class="{
+            'is-expired': card.expired,
+            'is-busy': card.busy,
+            'is-selected': isSelected(card.id),
+          }"
           :aria-busy="refreshing"
         >
           <header class="totp-head">
+            <el-checkbox
+              class="card-select"
+              :model-value="isSelected(card.id)"
+              :disabled="selectionLocked"
+              @change="(checked) => toggleSelect(card.id, checked)"
+            >
+              <span class="sr-only">
+                选择 {{ card.displayName }}<template v-if="card.accountText"
+                  >（{{ card.accountText }}）</template
+                >
+              </span>
+            </el-checkbox>
             <span class="totp-avatar" aria-hidden="true">{{ card.avatar }}</span>
             <div class="totp-ident">
               <strong class="totp-issuer" :title="card.displayName">{{ card.displayName }}</strong>
@@ -1473,7 +1732,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="icon-button"
-                  :disabled="card.busy"
+                  :disabled="card.busy || batchDeleting"
                   :aria-label="`编辑 ${card.displayName}`"
                   @click="openEdit(card)"
                 >
@@ -1484,7 +1743,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="icon-button is-danger"
-                  :disabled="card.busy"
+                  :disabled="card.busy || batchDeleting"
                   :aria-label="`删除 ${card.displayName}`"
                   @click="removeEntry(card)"
                 >
