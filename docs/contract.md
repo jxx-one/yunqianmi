@@ -141,6 +141,7 @@ TotpMeta = { "id","issuer","account","algorithm":"SHA1|SHA256|SHA512","digits":6
 - `POST /api/totp` `{ secret, issuer?, account?, algorithm?, digits?, period?, domain? }`：`secret` 可以是 Base32（允许空格/小写/`=` 填充）或 `otpauth://totp/...?...` URI（URI 中的 issuer/account/algorithm/digits/period 作为缺省，显式字段优先）。Base32 校验失败返回 400 `INVALID_SECRET`。`issuer`、`account` 至少一个非空（缺省 `issuer="未命名"`、`account=""` 不强制）；`digits` 只能是 6 或 8；`period` 30 或 60；`algorithm` 默认 SHA1。→ `{ data: { item: TotpMeta } }`。
 - `PATCH /api/totp/:id` 同字段子集；`secret` 省略 = 不改 → `{ data: { item } }`。
 - `DELETE /api/totp/:id` → 同时把 `passwords.totp_id` 指向它的记录置 NULL；`{ data: { success: true } }`。
+- `POST /api/totp/:id/export`（分享导出，仅 Web 管理员会话；扩展客户端/旧扩展令牌 403 `FORBIDDEN`）→ `{ data: { item: TotpMeta, otpauth: "otpauth://totp/..." } }`。服务端解密 `secret_enc` 后生成标准 otpauth 链接：标签为 `issuer:account`（仅 issuer 时标签为 issuer；无 `account` 时不拼接冒号），查询参数包含 `secret`、`issuer`（非空时）、`algorithm`、`digits`、`period`；链接/参数做 URL 编码（空格为 `%20`）。`otpauth` 含密钥明文（与密码 `reveal` 同级敏感），响应 `Cache-Control: no-store`、不记录日志；条目不存在 404。
 - `GET /api/totp/codes` → 
   ```json
   { "data": { "now": 1765000000, "entries": [
@@ -332,7 +333,8 @@ extension/
 
 ### 5.3 2FA 管理（`src/views/TotpView.vue`）
 
-- 卡片/列表：issuer、account、当前验证码（大号、按位数中间空格分组、等宽 tabular-nums）、倒计时（圆形/线性进度 + 剩余秒数）、**下一个验证码**（小号，标注「下一个」）、复制按钮、编辑/删除。按服务器 `/api/totp/codes` 的 `now` 校准本地倒计时；每秒倒计时；`remaining` 到 0 时重新拉取 `/api/totp/codes`（下一个变成当前）。页面隐藏时暂停定时器。
+- 卡片/列表：issuer、account、当前验证码（大号、按位数中间空格分组、等宽 tabular-nums）、倒计时（圆形/线性进度 + 剩余秒数）、**下一个验证码**（小号，标注「下一个」）、复制按钮、分享/编辑/删除。按服务器 `/api/totp/codes` 的 `now` 校准本地倒计时；每秒倒计时；`remaining` 到 0 时重新拉取 `/api/totp/codes`（下一个变成当前）。页面隐藏时暂停定时器。
+- **分享导出**：每张卡片「分享」按钮调用 `POST /api/totp/:id/export`，弹窗展示：安全提示（链接/二维码含 2FA 密钥，仅分享给可信设备/人）、二维码（浏览器本地用内置 `qrcode-generator`（MIT）绘制 canvas，不请求第三方；可「保存图片」下载 PNG）、`otpauth://totp/...` 链接（只读展示，可「复制链接」）。二维码生成失败（如链接过长）时在二维码区域给出中文提示，仍可复制链接。关闭弹窗/卸载时清空链接、二维码画布与条目状态；请求失败显示中文错误，401 跳登录。
 - 「新建 2FA」弹窗面向普通用户：**支持扫码（摄像头实时扫码 / 上传二维码图片 / 拖拽二维码图片到弹窗 / 直接粘贴二维码截图，用 jsqr 解码）与粘贴 `otpauth://totp/...` 链接**自动识别名称/账号/密钥/算法/位数/周期；识别成功后展示摘要并允许补填名称/账号/关联域名（可选，名称与账号至少一项）。算法、位数、周期与手动 Base32 密钥收进可折叠「高级选项（通常无需修改）」，默认 SHA1/6/30，不让用户理解这些参数即可添加。编辑时保留改名/账号/域名；密钥留空=不改；更换密钥在高级选项里粘贴 otpauth 链接或 Base32。
 - 二维码拖拽/粘贴：弹窗打开且为扫码/图片方式时，文档级监听文件拖拽（dragover 高亮 `drop-zone`/覆盖层「松开即可识别二维码图片」，drop 阻止浏览器打开图片，非图片/多文件/过大给中文提示）与 `paste`（clipboardData 中 `image/*` 走同一图片解码流程；粘贴 `otpauth://` 文本自动切「粘贴链接」并识别；输入框内文本粘贴不拦截）；拖拽/粘贴/点选共用 `processQrImageFile`，关闭/卸载/取消时停止并清理；编辑模式不自动处理拖拽；移动端 375px 布局不溢出（弹窗/按钮/拖拽区/高级选项/二维码预览）。
 - 弹窗表单校验错误必须与提示文案/下一行标签不重叠（`.el-form-item__error` 不再绝对定位压住 `field-hint`/下一行，错误在字段内容下方占位/留白；视觉稳定）。提交失败在 `form-alert` 显示中文错误。

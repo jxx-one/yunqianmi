@@ -104,6 +104,8 @@ export const updateTotp = (id, payload) =>
   api.patch(`/totp/${encodeURIComponent(id)}`, payload)
 export const deleteTotp = (id) =>
   api.delete(`/totp/${encodeURIComponent(id)}`)
+export const exportTotp = (id) =>
+  api.post(`/totp/${encodeURIComponent(id)}/export`, {})
 
 /* ----------------------------- 扩展客户端管理（Web 管理员） ----------------------------- */
 

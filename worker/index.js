@@ -29,6 +29,7 @@
  *   GET    /api/extension/credentials         扩展按域名取凭据与 2FA 验证码
  *   GET    /api/totp, POST /api/totp          2FA 列表/新建
  *   PATCH  /api/totp/:id, DELETE /api/totp/:id
+ *   POST   /api/totp/:id/export                分享导出标准 otpauth 链接（仅 Web 管理员）
  *   GET    /api/totp/codes                    当前 + 下一个 TOTP 验证码
  *   GET    /api/settings, PATCH /api/settings 系统设置
  *
@@ -82,6 +83,7 @@ import { handleSyncLocalBookmarks } from './bookmarks-sync.js'
 import {
   handleCreateTotp,
   handleDeleteTotp,
+  handleExportTotp,
   handleListTotp,
   handleTotpCodes,
   handleUpdateTotp,
@@ -148,6 +150,10 @@ const DYNAMIC_ROUTES = [
   {
     pattern: /^\/api\/passwords\/([^/]+)$/,
     methods: { PATCH: handleUpdatePassword, DELETE: handleDeletePassword },
+  },
+  {
+    pattern: /^\/api\/totp\/([^/]+)\/export$/,
+    methods: { POST: handleExportTotp },
   },
   {
     pattern: /^\/api\/totp\/([^/]+)$/,

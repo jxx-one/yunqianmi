@@ -21,6 +21,7 @@ src/                        Web 控制台源码（Vue 3）
   composables/              登录态、主题
   layouts/AppShell.vue      侧栏 + 顶栏 + 页签 + 内容区
   views/                    登录 / 总览 / 书签 / 密码 / 2FA / 客户端管理 / 设置
+  vendor/                   内置第三方库（qrcode-generator，MIT，2FA 分享二维码本地生成）
   styles/                   设计 token、基础样式、各页面 scoped CSS
 worker/                     Cloudflare Worker 后端（原生模块，无框架）
   index.js                  路由分发与静态资源兜底
@@ -86,7 +87,7 @@ npm run check:extension
 说明：
 - **本地书签源**：在客户端管理里为某个客户端开启后，该电脑 Chrome 本地书签的增删改/移动会实时同步覆盖到云端书签（单向，不会改本机书签）；同一时间只有一个客户端可作为源；Web 端手动改书签可能在下一次同步被覆盖。
 - **密码**：Chrome 已保存密码无法由扩展读取。可在 Web「密码管理」使用「导入 Chrome 密码」导入 CSV；在网页登录/注册提交时，扩展也会识别账号密码并弹出「保存到云签密？」提示（受该客户端自动填充开关控制）。
-- 2FA 新建支持扫码（摄像头/上传二维码图片）或粘贴 `otpauth://` 链接，自动识别参数；算法/位数/周期收在「高级选项」。
+- 2FA 新建支持扫码（摄像头/上传二维码图片）或粘贴 `otpauth://` 链接，自动识别参数；算法/位数/周期收在「高级选项」。已添加的 2FA 可点「分享」导出 `otpauth://` 链接和二维码（浏览器本地生成，可保存二维码图片），供 Google Authenticator、Microsoft Authenticator、1Password 等其他身份验证器扫码或粘贴链接添加；导出仅 Web 管理员可用，链接/二维码含密钥，请勿公开分享。
 
 ## 部署（Cloudflare Workers）
 

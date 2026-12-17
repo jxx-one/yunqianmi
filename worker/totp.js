@@ -1,13 +1,15 @@
 /**
- * 2FA（TOTP）接口：/api/totp（列表、新建、更新、删除）与 /api/totp/codes（当前 + 下一个验证码）。
+ * 2FA（TOTP）接口：/api/totp（列表、新建、更新、删除、分享导出）与 /api/totp/codes（当前 + 下一个验证码）。
  *
  * - secret 可为 Base32 或 otpauth://totp/... 链接；入库前用 VAULT_KEY 做 AES-256-GCM 加密；
  * - 列表/详情不返回密钥或密文；
  * - 验证码由服务端按 RFC 6238 计算：currentCode = TOTP(now)，nextCode = TOTP(now + period)；
+ * - POST /api/totp/:id/export 仅 Web 管理员可用：解密后返回标准 otpauth://totp/... 分享链接（含 secret，
+ *   与 reveal 同级敏感；扩展客户端令牌 403）；
  * - 删除条目时同时把 passwords.totp_id 指向它的记录置 NULL。
  */
 
-import { HttpProblem, ok, readJsonBody } from './http.js'
+import { HttpProblem, assertJsonContentTypeIfPresent, ok, readJsonBody } from './http.js'
 import { requireAuth } from './auth.js'
 import { ensureSchema } from './schema.js'
 import { decryptVaultText, encryptVaultText } from './vault.js'
@@ -22,6 +24,7 @@ import {
   decodeBase32,
   generateTotp,
   normalizeAlgorithm,
+  normalizeBase32Secret,
   parseSecretInput,
 } from './totp-crypto.js'
 
@@ -124,6 +127,49 @@ function normalizeDomainField(value, label) {
     throw new HttpProblem(400, 'INVALID_INPUT', `${label}不能超过 ${MAX_DOMAIN_LENGTH} 个字符。`)
   }
   return domain
+}
+
+/* ------------------------------------------------------------------ */
+/* 分享导出：标准 otpauth://totp/ 链接（供其他身份验证器扫码或链接添加）       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 构造标准 otpauth://totp/... 链接。
+ * 标签为 `issuer:account`（两者都有时）；只有 issuer 时标签为 issuer；协议/参数值做 URL 编码，
+ * 查询参数固定包含 secret、issuer（非空时）、algorithm、digits、period。
+ */
+export function buildTotpOtpauthUri({
+  issuer = '',
+  account = '',
+  secret = '',
+  algorithm = 'SHA1',
+  digits = 6,
+  period = 30,
+} = {}) {
+  const issuerText = typeof issuer === 'string' ? issuer.trim() : ''
+  const accountText = typeof account === 'string' ? account.trim() : ''
+  const secretText = typeof secret === 'string' ? secret.trim() : ''
+  if (secretText === '') {
+    throw new HttpProblem(500, 'INVALID_SECRET_DATA', '云端 2FA 密钥数据异常，无法导出分享链接。')
+  }
+
+  let label
+  if (issuerText !== '' && accountText !== '') {
+    label = `${encodeURIComponent(issuerText)}:${encodeURIComponent(accountText)}`
+  } else {
+    label = encodeURIComponent(issuerText || accountText || '2FA')
+  }
+
+  const params = new URLSearchParams()
+  params.set('secret', secretText)
+  if (issuerText !== '') params.set('issuer', issuerText)
+  params.set('algorithm', normalizeAlgorithm(algorithm) || 'SHA1')
+  params.set('digits', String(digits === 8 ? 8 : 6))
+  params.set('period', String(period === 60 ? 60 : 30))
+
+  // URLSearchParams 把空格编码为 `+`；改为 `%20`，兼容所有身份验证器的 URI 解析。
+  const query = params.toString().replace(/\+/g, '%20')
+  return `otpauth://totp/${label}?${query}`
 }
 
 /* ------------------------------------------------------------------ */
@@ -300,6 +346,43 @@ export async function handleUpdateTotp(request, env, params) {
   return ok({
     item: { id, issuer, account, algorithm, digits, period, domain, createdAt: row.created_at, updatedAt: now },
   })
+}
+
+/**
+ * 分享导出：POST /api/totp/:id/export。
+ * 仅 Web 管理员会话可用（扩展客户端/旧扩展令牌返回 403）；返回条目元数据与标准
+ * otpauth://totp/... 链接（含 secret 明文，敏感程度与密码 reveal 相同）。
+ * 响应不缓存；不记录 secret 或链接。
+ */
+export async function handleExportTotp(request, env, params) {
+  const claims = await requireAuth(request, env)
+  if (
+    claims?.scope === 'extension' ||
+    (typeof claims?.clientId === 'string' && claims.clientId !== '')
+  ) {
+    throw new HttpProblem(403, 'FORBIDDEN', '扩展客户端无权导出 2FA 分享信息，请使用 Web 控制台。')
+  }
+  assertJsonContentTypeIfPresent(request)
+  const db = await ensureSchema(env)
+  const id = readIdParam(params)
+  const row = await getTotpRow(db, id)
+
+  const secretRaw = await decryptVaultText(row.secret_enc, env)
+  const secret = normalizeBase32Secret(secretRaw)
+  if (secret === null) {
+    throw new HttpProblem(500, 'INVALID_SECRET_DATA', '云端 2FA 密钥数据异常，无法导出分享链接。')
+  }
+
+  const otpauth = buildTotpOtpauthUri({
+    issuer: row.issuer,
+    account: row.account,
+    secret,
+    algorithm: row.algorithm,
+    digits: row.digits,
+    period: row.period,
+  })
+
+  return ok({ item: toTotpMeta(row), otpauth })
 }
 
 /** 删除 2FA 条目；同时解除密码条目对它的绑定（passwords.totp_id 置 NULL）。 */

@@ -505,6 +505,38 @@ async function run() {
   ).item
   check(patchedTotp.digits === 8 && patchedTotp.period === 60 && patchedTotp.algorithm === 'SHA256', 'PATCH 2FA 算法/位数/周期')
   check(patchedTotp.secret === undefined, 'PATCH 2FA 响应不返回密钥')
+
+  // 分享导出仅 Web 管理员会话可用：这里只带 Cookie（api() 同时带扩展 Bearer，会被判为扩展令牌）。
+  const totpShareRes = await raw(`/totp/${encodeURIComponent(totpCreated.id)}/export`, {
+    method: 'POST',
+    cookie: cookieHeader,
+    body: {},
+  })
+  const totpShare = totpShareRes.payload?.data || {}
+  check(totpShareRes.status === 200, 'Web 会话导出 2FA 分享链接返回 200', `状态 ${totpShareRes.status}`)
+  const shareUrl = new URL(totpShare.otpauth || '')
+  check(
+    typeof totpShare.otpauth === 'string' && totpShare.otpauth.startsWith('otpauth://totp/'),
+    'POST /api/totp/:id/export 返回 otpauth 链接',
+  )
+  check(
+    shareUrl.searchParams.get('secret') === TOTP_SECRET &&
+      shareUrl.searchParams.get('issuer') === `${totpIssuer}-改` &&
+      shareUrl.searchParams.get('algorithm') === 'SHA256' &&
+      shareUrl.searchParams.get('digits') === '8' &&
+      shareUrl.searchParams.get('period') === '60',
+    '2FA 导出链接携带密钥与修改后的参数',
+  )
+  check(
+    decodeURIComponent(shareUrl.pathname.replace(/^\/+/, '')) === `${totpIssuer}-改:tester@example.com`,
+    '2FA 导出链接标签为 issuer:account',
+  )
+  check(totpShare.item?.secret === undefined && totpShare.item?.secretEnc === undefined, '2FA 导出响应 item 不重复携带密钥字段')
+  const exportWithoutAuth = await raw(`/totp/${encodeURIComponent(totpCreated.id)}/export`, {
+    method: 'POST',
+    body: {},
+  })
+  check(exportWithoutAuth.status === 401, '未登录导出 2FA 分享链接返回 401', `状态 ${exportWithoutAuth.status}`)
   const codes8 = await api('/totp/codes')
   const myCode8 = codes8.entries.find((x) => x.id === totpCreated.id)
   if (myCode8) {
@@ -829,6 +861,23 @@ async function run() {
   )
   const clientCannotManage = await raw('/clients', { bearer: clientTokenA })
   check(clientCannotManage.status === 403, '客户端 token 无权访问客户端管理（403）', `状态 ${clientCannotManage.status}`)
+  const clientCannotExport =
+    createdTotpIds.length > 0
+      ? await raw(`/totp/${encodeURIComponent(createdTotpIds[0])}/export`, {
+          method: 'POST',
+          body: {},
+          bearer: clientTokenA,
+        })
+      : await raw(`/totp/${encodeURIComponent(totpCreated.id)}/export`, {
+          method: 'POST',
+          body: {},
+          bearer: clientTokenA,
+        })
+  check(
+    clientCannotExport.status === 403 && clientCannotExport.payload?.error?.code === 'FORBIDDEN',
+    '客户端 token 不能导出 2FA 分享链接（403）',
+    `状态 ${clientCannotExport.status}`,
+  )
   const clientCannotPatchSettings = await raw('/settings', {
     method: 'PATCH',
     bearer: clientTokenA,

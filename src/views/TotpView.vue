@@ -15,12 +15,14 @@ import {
   Close,
   CopyDocument,
   Delete,
+  Download,
   Edit,
   InfoFilled,
   Link as LinkIcon,
   Loading,
   Plus,
   Refresh,
+  Share,
   Timer,
   Upload,
   Warning,
@@ -28,6 +30,7 @@ import {
 import {
   createTotp,
   deleteTotp,
+  exportTotp,
   listTotp,
   listTotpCodes,
   updateTotp,
@@ -44,6 +47,7 @@ import {
   validateSecretValue,
 } from './totp/otpauth.js'
 import { decodeQrFromImageFile, scanVideoFrame } from './totp/qr-code.js'
+import { renderQrToCanvas } from './totp/qr-encode.js'
 import {
   pickDroppedImage,
   planClipboardPaste,
@@ -111,6 +115,16 @@ const batchDeleting = ref(false)
 /** 批量删除进度：目标总数与已完成（成功 + 失败）数，仅用于进度提示 */
 const batchTotal = ref(0)
 const batchDone = ref(0)
+
+/* 分享导出（otpauth 链接 / 二维码）：otpauth 含密钥明文，只在弹窗打开期间保存在内存中 */
+const shareVisible = ref(false)
+const shareLoading = ref(false)
+const shareError = ref('')
+const shareOtpauth = ref('')
+const shareQrError = ref('')
+const shareItem = ref(null)
+const shareQrCanvas = ref(null)
+let shareSeq = 0
 
 let alive = true
 let requestSeq = 0
@@ -1319,6 +1333,138 @@ async function removeEntry(entry) {
   }
 }
 
+/* ----------------------------- 分享导出（otpauth 链接 / 二维码） ----------------------------- */
+
+const shareDisplayName = computed(() => {
+  const item = shareItem.value
+  if (!item) return '2FA'
+  const issuer = String(item.issuer || '').trim()
+  const account = String(item.account || '').trim()
+  return issuer || account || '未命名'
+})
+
+const shareAccountText = computed(() => String(shareItem.value?.account || '').trim())
+
+function shareFilePart(value) {
+  const text = String(value || '')
+    .replace(/[\\/:*?"<>|\s]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  return Array.from(text).slice(0, 40).join('') || '2fa'
+}
+
+function clearShareCanvas() {
+  const canvas = shareQrCanvas.value
+  if (!canvas) return
+  try {
+    const context = canvas.getContext('2d')
+    if (context) context.clearRect(0, 0, canvas.width, canvas.height)
+  } catch {
+    // 画布不可用时忽略
+  }
+  canvas.width = 0
+  canvas.height = 0
+}
+
+/** 关闭/卸载时清空分享链接、二维码与相关错误，不在内存中保留密钥。 */
+function resetShareState() {
+  shareSeq += 1
+  shareItem.value = null
+  shareOtpauth.value = ''
+  shareError.value = ''
+  shareQrError.value = ''
+  shareLoading.value = false
+  clearShareCanvas()
+}
+
+function handleShareClosed() {
+  resetShareState()
+}
+
+/** 用本地 qrcode-generator 在 canvas 上画 otpauth 二维码；不请求任何第三方服务。 */
+function renderShareQr() {
+  const canvas = shareQrCanvas.value
+  if (!canvas || !shareOtpauth.value) return
+  try {
+    renderQrToCanvas(canvas, shareOtpauth.value, { size: 320, errorCorrectionLevel: 'M' })
+    shareQrError.value = ''
+  } catch (error) {
+    shareQrError.value =
+      error instanceof Error && error.message
+        ? error.message
+        : '二维码生成失败，请改用复制链接分享。'
+  }
+}
+
+/**
+ * 打开分享弹窗：POST /api/totp/:id/export 由服务端解密并返回 otpauth 链接。
+ * 关闭弹窗/切换条目后，晚到的响应会被丢弃。
+ */
+async function openShare(card) {
+  if (shareLoading.value || batchDeleting.value) return
+  const seq = shareSeq + 1
+  shareSeq = seq
+  shareItem.value = { id: card.id, issuer: card.issuer, account: card.account }
+  shareOtpauth.value = ''
+  shareError.value = ''
+  shareQrError.value = ''
+  clearShareCanvas()
+  shareLoading.value = true
+  shareVisible.value = true
+
+  try {
+    const data = await exportTotp(card.id)
+    if (!alive || seq !== shareSeq || !shareVisible.value) return
+    const otpauth = typeof data?.otpauth === 'string' ? data.otpauth.trim() : ''
+    if (otpauth === '') throw new Error('服务器未返回分享链接，请稍后重试。')
+    if (data?.item && typeof data.item === 'object') {
+      shareItem.value = {
+        id: String(data.item.id || card.id),
+        issuer: typeof data.item.issuer === 'string' ? data.item.issuer : card.issuer,
+        account: typeof data.item.account === 'string' ? data.item.account : card.account,
+      }
+    }
+    shareOtpauth.value = otpauth
+    await nextTick()
+    if (seq === shareSeq && shareVisible.value) renderShareQr()
+  } catch (error) {
+    if (seq !== shareSeq) return
+    if (handleUnauthorized(error)) {
+      shareVisible.value = false
+      return
+    }
+    shareError.value = error?.message || '生成分享信息失败，请稍后重试。'
+  } finally {
+    if (seq === shareSeq) shareLoading.value = false
+  }
+}
+
+async function copyShareLink() {
+  if (!shareOtpauth.value) return
+  const ok = await copyText(shareOtpauth.value)
+  if (ok) ElMessage.success('分享链接已复制')
+  else ElMessage.warning('复制失败，请手动选择链接复制')
+}
+
+function downloadShareQr() {
+  const canvas = shareQrCanvas.value
+  if (!canvas || !shareOtpauth.value || shareQrError.value) return
+  try {
+    const account = shareAccountText.value
+    const filename = `2FA-${shareFilePart(shareDisplayName.value)}${
+      account ? `-${shareFilePart(account)}` : ''
+    }.png`
+    const link = document.createElement('a')
+    link.href = canvas.toDataURL('image/png')
+    link.download = filename
+    link.rel = 'noopener'
+    document.body.append(link)
+    link.click()
+    link.remove()
+  } catch {
+    ElMessage.error('保存二维码失败，请重试')
+  }
+}
+
 /* ----------------------------- 批量选择 ----------------------------- */
 
 function isSelected(id) {
@@ -1537,6 +1683,7 @@ onBeforeUnmount(() => {
   stopCamera()
   clearUploadPreview()
   resetDragState()
+  resetShareState()
 })
 </script>
 
@@ -1728,6 +1875,17 @@ onBeforeUnmount(() => {
               </span>
             </div>
             <div class="totp-tools">
+              <el-tooltip content="分享 2FA（链接 / 二维码）" placement="top" :show-after="300">
+                <button
+                  type="button"
+                  class="icon-button"
+                  :disabled="card.busy || batchDeleting || shareLoading"
+                  :aria-label="`分享 ${card.displayName}`"
+                  @click="openShare(card)"
+                >
+                  <el-icon aria-hidden="true"><Share /></el-icon>
+                </button>
+              </el-tooltip>
               <el-tooltip content="编辑 2FA" placement="top" :show-after="300">
                 <button
                   type="button"
@@ -2226,6 +2384,106 @@ onBeforeUnmount(() => {
           </div>
         </el-form>
       </div>
+    </el-dialog>
+
+    <el-dialog
+      v-model="shareVisible"
+      title="分享 2FA"
+      width="min(680px, calc(100vw - 32px))"
+      top="8vh"
+      append-to-body
+      class="totp-dialog totp-share-dialog"
+      @opened="renderShareQr"
+      @closed="handleShareClosed"
+    >
+      <div class="share-body">
+        <div v-if="shareLoading" class="share-loading" role="status" aria-live="polite">
+          <el-icon class="is-spinning" aria-hidden="true"><Loading /></el-icon>
+          <span>正在生成分享链接与二维码…</span>
+        </div>
+
+        <template v-else>
+          <div v-if="shareError" class="form-alert" role="alert">
+            <el-icon aria-hidden="true"><Warning /></el-icon>
+            <span>{{ shareError }}</span>
+          </div>
+
+          <template v-else-if="shareOtpauth">
+            <div class="share-warning" role="note">
+              <el-icon aria-hidden="true"><Warning /></el-icon>
+              <div>
+                <strong>请谨慎分享</strong>
+                <span>
+                  链接和二维码包含 2FA 密钥，任何拿到它的人都能生成验证码。请只分享给可信任的设备或人，不要公开张贴或发送到群聊。
+                </span>
+              </div>
+            </div>
+
+            <div class="share-ident">
+              <span class="totp-avatar" aria-hidden="true">
+                {{ firstChar(shareDisplayName, '2') }}
+              </span>
+              <div class="share-ident-text">
+                <strong :title="shareDisplayName">{{ shareDisplayName }}</strong>
+                <span :title="shareAccountText || '未填写账号'">
+                  {{ shareAccountText || '未填写账号' }}
+                </span>
+              </div>
+            </div>
+
+            <div class="share-grid">
+              <section class="share-block" aria-label="二维码分享">
+                <div class="share-block-head">
+                  <strong>二维码</strong>
+                  <el-button
+                    size="small"
+                    :icon="Download"
+                    :disabled="!!shareQrError"
+                    @click="downloadShareQr"
+                  >
+                    保存图片
+                  </el-button>
+                </div>
+                <div class="share-qr-frame" :class="{ 'is-error': !!shareQrError }">
+                  <canvas
+                    v-show="!shareQrError"
+                    ref="shareQrCanvas"
+                    class="share-qr-canvas"
+                    role="img"
+                    :aria-label="`用于添加 ${shareDisplayName} 的 2FA 二维码`"
+                  ></canvas>
+                  <p v-if="shareQrError" class="share-qr-error" role="alert">
+                    {{ shareQrError }}
+                  </p>
+                </div>
+                <p class="share-hint">
+                  用其他身份验证器（Google Authenticator、Microsoft Authenticator、1Password
+                  等）扫码即可添加。
+                </p>
+              </section>
+
+              <section class="share-block" aria-label="链接分享">
+                <div class="share-block-head">
+                  <strong>链接</strong>
+                  <el-button size="small" :icon="CopyDocument" @click="copyShareLink">
+                    复制链接
+                  </el-button>
+                </div>
+                <code class="share-link">{{ shareOtpauth }}</code>
+                <p class="share-hint">
+                  也可复制 otpauth:// 链接，粘贴到支持链接导入的身份验证器中添加。
+                </p>
+              </section>
+            </div>
+          </template>
+        </template>
+      </div>
+
+      <template #footer>
+        <div class="dialog-actions">
+          <el-button :disabled="shareLoading" @click="shareVisible = false">关闭</el-button>
+        </div>
+      </template>
     </el-dialog>
   </div>
 </template>
